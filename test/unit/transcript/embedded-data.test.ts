@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  extractLegacyFrameAnnotationFields,
   parseEmbeddedTranscriptData,
   serializeEmbeddedTranscriptData,
 } from "../../../src/transcript/embedded-data";
@@ -36,5 +37,40 @@ ${serializeEmbeddedTranscriptData(payload)}
         `<script type="application/json" id="yt-transcript-data">{"videoId":1}</script>`,
       ),
     ).to.equal(null);
+  });
+
+  it("parses legacy frames from on-disk JSON but serialize never emits them", function () {
+    const html = `<html><body><script type="application/json" id="yt-transcript-data">
+{"videoId":"dQw4w9WgXcQ","title":"Hello","url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","lines":[{"text":"Hi","offset":0,"duration":1000}],"frames":[{"id":"ok1","offsetMs":0,"dataUrl":"data:image/jpeg;base64,abc"},{"id":"bad","offsetMs":1}]}
+</script></body></html>`;
+    const parsed = parseEmbeddedTranscriptData(html);
+    expect(parsed?.frames).to.have.length(1);
+    expect(parsed!.frames![0]).to.deep.equal({
+      id: "ok1",
+      offsetMs: 0,
+      dataUrl: "data:image/jpeg;base64,abc",
+    });
+    const reserialized = serializeEmbeddedTranscriptData(parsed!);
+    expect(reserialized).to.not.match(/"frames"\s*:/);
+  });
+
+  it("drops legacy annotation fields from parse and can extract them for migration", function () {
+    const html = `<html><body><script type="application/json" id="yt-transcript-data">
+{"videoId":"dQw4w9WgXcQ","title":"Hello","url":"https://youtu.be/dQw4w9WgXcQ","lines":[{"text":"Hi","offset":0,"duration":1000}],"frames":[{"id":"ok1","offsetMs":0,"dataUrl":"data:image/jpeg;base64,abc","comment":"legacy note","color":"#ffd400"}]}
+</script></body></html>`;
+    const parsed = parseEmbeddedTranscriptData(html);
+    expect(parsed?.frames?.[0]).to.deep.equal({
+      id: "ok1",
+      offsetMs: 0,
+      dataUrl: "data:image/jpeg;base64,abc",
+    });
+    expect(extractLegacyFrameAnnotationFields(html).get("ok1")).to.deep.equal({
+      comment: "legacy note",
+      color: "#ffd400",
+    });
+    const reserialized = serializeEmbeddedTranscriptData(parsed!);
+    expect(reserialized).to.not.match(/"comment"\s*:/);
+    expect(reserialized).to.not.match(/"color"\s*:/);
+    expect(reserialized).to.not.match(/"frames"\s*:/);
   });
 });

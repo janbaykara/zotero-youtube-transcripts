@@ -43,6 +43,32 @@ function extractTbodyInner(html: string): string | null {
 }
 
 /**
+ * Drop `tr.yt-transcript-frame` rows (and their figcaption text) so multi-line
+ * TextPositionSelectors stay aligned with caption cells only.
+ */
+export function stripTranscriptFrameRows(fragment: string): string {
+  return fragment.replace(
+    /\n?\s*<tr\b[^>]*\bclass\s*=\s*["'][^"']*\byt-transcript-frame\b[^"']*["'][^>]*>[\s\S]*?<\/tr>/gi,
+    "",
+  );
+}
+
+function isInsideTranscriptFrame(node: Node): boolean {
+  let el: Element | null =
+    node.nodeType === 1 ? (node as Element) : node.parentElement;
+  while (el) {
+    if (
+      el.tagName === "TR" &&
+      /\byt-transcript-frame\b/.test(el.className || "")
+    ) {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+/**
  * Flatten text nodes under an HTML fragment the way
  * `document.createTreeWalker(root, NodeFilter.SHOW_TEXT)` does:
  * every run of characters outside tags, including whitespace between tags.
@@ -51,24 +77,25 @@ function extractTbodyInner(html: string): string | null {
  * some inter-tag whitespace that a raw string walk still counts.
  */
 export function flattenHtmlTextNodes(fragment: string): string {
+  const cleaned = stripTranscriptFrameRows(fragment);
   let out = "";
   let i = 0;
-  while (i < fragment.length) {
-    if (fragment[i] === "<") {
-      if (fragment.startsWith("<!--", i)) {
-        const end = fragment.indexOf("-->", i + 4);
-        i = end < 0 ? fragment.length : end + 3;
+  while (i < cleaned.length) {
+    if (cleaned[i] === "<") {
+      if (cleaned.startsWith("<!--", i)) {
+        const end = cleaned.indexOf("-->", i + 4);
+        i = end < 0 ? cleaned.length : end + 3;
         continue;
       }
-      const close = fragment.indexOf(">", i + 1);
+      const close = cleaned.indexOf(">", i + 1);
       if (close < 0) break;
       i = close + 1;
       continue;
     }
-    const next = fragment.indexOf("<", i);
-    const raw = next < 0 ? fragment.slice(i) : fragment.slice(i, next);
+    const next = cleaned.indexOf("<", i);
+    const raw = next < 0 ? cleaned.slice(i) : cleaned.slice(i, next);
     out += decodeBasicEntities(raw);
-    i = next < 0 ? fragment.length : next;
+    i = next < 0 ? cleaned.length : next;
   }
   return out;
 }
@@ -118,6 +145,7 @@ export function textPositionFromRange(
   let pos = 0;
   let node: Node | null;
   while ((node = iter.nextNode())) {
+    if (isInsideTranscriptFrame(node)) continue;
     if (node === range.startContainer) {
       start = pos + range.startOffset;
     }
@@ -187,8 +215,9 @@ function multiLinePositionFromString(
   first: LineRangeForPosition,
   last: LineRangeForPosition,
 ): { start: number; end: number } | null {
-  const tbodyInner = extractTbodyInner(html);
-  if (tbodyInner == null) return null;
+  const rawInner = extractTbodyInner(html);
+  if (rawInner == null) return null;
+  const tbodyInner = stripTranscriptFrameRows(rawInner);
 
   const startCell = cellTextRangeInTbody(
     tbodyInner,

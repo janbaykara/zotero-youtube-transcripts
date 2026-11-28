@@ -16,6 +16,15 @@ export interface HtmlFormatOptions {
   watchLabel?: string;
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function formatTranscriptHtml(
   transcript: TranscriptResponse,
   url: string,
@@ -81,6 +90,10 @@ export function formatTranscriptHtml(
     max-width: 48rem;
     margin: 0 auto;
     padding: 1.5rem 1.25rem 3rem;
+    overflow-x: hidden;
+  }
+  article {
+    max-width: 100%;
   }
   h1 {
     font-size: 1.35rem;
@@ -98,6 +111,8 @@ export function formatTranscriptHtml(
   }
   table.transcript {
     width: 100%;
+    max-width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
   }
   table.transcript td {
@@ -105,7 +120,7 @@ export function formatTranscriptHtml(
     padding: 0.35rem 0;
   }
   table.transcript td.ts {
-    width: 1%;
+    width: 4.5rem;
     white-space: nowrap;
     padding-right: 0.85rem;
     user-select: none;
@@ -125,7 +140,8 @@ export function formatTranscriptHtml(
     text-decoration: underline;
   }
   table.transcript td.text {
-    width: 99%;
+    width: auto;
+    overflow-wrap: anywhere;
   }
 </style>
 </head>
@@ -154,13 +170,4 @@ ${embedded}
 </body>
 </html>
 `;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }

@@ -1,12 +1,26 @@
 import { useEffect, useRef } from "preact/hooks";
 import { createXULElement } from "@janbaykara/zotero-chrome";
 
+import {
+  cropCanvasToRect,
+  findLetterboxCropBounds,
+} from "../../transcript/frame-crop";
+
 export interface YouTubePlayerHandle {
   seekTo: (seconds: number, opts?: { play?: boolean }) => void;
   play: () => void;
   pause: () => void;
   toggle: () => void;
   isPlaying: () => boolean;
+  /** Current playback position in seconds (interpolated while playing). */
+  getCurrentTime: () => number;
+  /**
+   * Snapshot the remote embed as a JPEG blob, cropping black
+   * letterbox/pillarbox gutters. While playing, captures in-place so
+   * YouTube's auto-hidden controls stay hidden — we can't inject into
+   * YouTube's isolated process to hide chrome.
+   */
+  captureFrame: () => Promise<Blob | null>;
 }
 
 interface YouTubePlayerProps {
@@ -28,9 +42,108 @@ type BrowserEl = HTMLElement & {
   };
   browsingContext?: {
     mediaController?: MediaControllerLike | null;
+    currentWindowGlobal?: {
+      drawSnapshot?: (
+        rect: DOMRect | null,
+        scale: number,
+        backgroundColor: string,
+        options?: Record<string, unknown>,
+      ) => Promise<ImageBitmap>;
+    } | null;
   };
   contentTitle?: string;
 };
+
+async function canvasToJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality = 0.82,
+): Promise<Blob | null> {
+  if (typeof canvas.toBlob === "function") {
+    const blob = await new Promise<Blob | null>((resolve) => {
+      try {
+        canvas.toBlob((b) => resolve(b), "image/jpeg", quality);
+      } catch {
+        resolve(null);
+      }
+    });
+    if (blob) return blob;
+  }
+  try {
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
+    if (!match) return null;
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: match[1] || "image/jpeg" });
+  } catch {
+    return null;
+  }
+}
+
+async function captureBrowserFrame(
+  browser: BrowserEl,
+  doc: Document,
+): Promise<Blob | null> {
+  const wgp = browser.browsingContext?.currentWindowGlobal;
+  const drawSnapshot = wgp?.drawSnapshot;
+  if (typeof drawSnapshot !== "function") {
+    ztoolkit.log("YouTubePlayer: drawSnapshot unavailable");
+    return null;
+  }
+
+  const scale =
+    (doc.defaultView as Window | null)?.devicePixelRatio ||
+    (globalThis as { devicePixelRatio?: number }).devicePixelRatio ||
+    1;
+
+  let bitmap: ImageBitmap;
+  try {
+    // Full embed viewport — never crop; letterboxing / chrome stay as drawn.
+    bitmap = await drawSnapshot.call(wgp, null, scale, "rgb(0,0,0)");
+  } catch (err) {
+    ztoolkit.log("YouTubePlayer: drawSnapshot failed", err);
+    return null;
+  }
+
+  try {
+    const full = doc.createElement("canvas");
+    full.width = bitmap.width;
+    full.height = bitmap.height;
+    const ctx = full.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0);
+
+    // Drop black pillarbox/letterbox gutters from a mis-sized player chrome.
+    let out: HTMLCanvasElement = full;
+    try {
+      const imageData = ctx.getImageData(0, 0, full.width, full.height);
+      const crop = findLetterboxCropBounds(
+        imageData.data,
+        full.width,
+        full.height,
+      );
+      const cropped = cropCanvasToRect(
+        doc,
+        full,
+        full.width,
+        full.height,
+        crop,
+      );
+      if (cropped) out = cropped;
+    } catch (err) {
+      ztoolkit.log("YouTubePlayer: gutter crop failed; using full frame", err);
+    }
+
+    return await canvasToJpegBlob(out);
+  } finally {
+    try {
+      bitmap.close?.();
+    } catch {
+      // ignore
+    }
+  }
+}
 
 /** Firefox MediaController on remote <browser> browsingContext. */
 interface MediaControllerLike {
@@ -450,6 +563,9 @@ export function YouTubePlayer({
       }
     };
 
+    const getCurrentTime = () =>
+      sample ? estimateSeconds(sample, Date.now()) : 0;
+
     playerRef.current = {
       seekTo: (seconds: number, opts?: { play?: boolean }) => {
         const t = Math.max(0, seconds);
@@ -496,6 +612,14 @@ export function YouTubePlayer({
         else play();
       },
       isPlaying: () => mediaPlaying() || !!sample?.playing,
+      getCurrentTime,
+      captureFrame: async () => {
+        // Don't pause for capture: pausing forces YouTube's control chrome on,
+        // and we can't inject into its isolated process to hide it. While
+        // playing, controls are usually already auto-hidden. Black
+        // letterbox/pillarbox gutters are cropped from the bitmap afterward.
+        return await captureBrowserFrame(browser, doc);
+      },
     };
 
     ztoolkit.log("YouTubePlayer: remote browser mounted", videoId);

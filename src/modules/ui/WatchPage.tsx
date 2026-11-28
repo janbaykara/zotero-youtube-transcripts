@@ -7,7 +7,11 @@ import {
 } from "preact/hooks";
 import { chromeSkinUrl } from "@janbaykara/zotero-chrome";
 
-import type { EmbeddedTranscriptData } from "../../transcript/embedded-data";
+import type {
+  EmbeddedTranscriptData,
+  TranscriptFrame,
+  TranscriptFrameView,
+} from "../../transcript/embedded-data";
 import { supportsParagraphMode } from "../../transcript/paragraph-breaks";
 import { getString } from "../../utils/locale";
 import {
@@ -24,11 +28,23 @@ import {
   getCachedRegularItem,
 } from "../transcript-attachment";
 import {
+  blobToDataUrl,
+  deleteTranscriptFrame,
+  generateFrameId,
+  snapOffsetToCaptionLine,
+  updateTranscriptFrame,
+  writeTranscriptFrame,
+} from "../transcript-frames";
+import {
   clampMatchIndex,
   findTranscriptMatches,
   nextMatchIndex,
   prevMatchIndex,
 } from "../transcript-find";
+import {
+  invalidateAttachmentFrames,
+  useAttachmentFrames,
+} from "../watch-frames-state";
 import {
   invalidateAttachmentHighlights,
   setWatchTranscriptBlocks,
@@ -47,6 +63,7 @@ import {
 import { watchTabId } from "../watch-tab";
 import { subscribeWatchSeek, takePendingWatchSeek } from "../watch-seek";
 import { DisplaySettingsPopover } from "./DisplaySettingsPopover";
+import { FramePopover } from "./FramePopover";
 import { HighlightPopover } from "./HighlightPopover";
 import { TranscriptFindBar } from "./TranscriptFindBar";
 import { TranscriptPane } from "./TranscriptPane";
@@ -93,6 +110,16 @@ export function WatchPage({ itemID }: WatchPageProps) {
     anchor: SelectionAnchor;
   } | null>(null);
   const [highlightBusy, setHighlightBusy] = useState(false);
+  const [pendingFrame, setPendingFrame] = useState<{
+    dataUrl: string;
+    offsetMs: number;
+    anchor: SelectionAnchor;
+  } | null>(null);
+  const [editingFrame, setEditingFrame] = useState<{
+    frame: TranscriptFrameView;
+    anchor: SelectionAnchor;
+  } | null>(null);
+  const [frameBusy, setFrameBusy] = useState(false);
   const playerRef = useRef<YouTubePlayerHandle | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const transcriptSectionRef = useRef<HTMLDivElement | null>(null);
@@ -106,6 +133,8 @@ export function WatchPage({ itemID }: WatchPageProps) {
     createSessionRef.current = null;
     setCreateSession(null);
     setEditingHighlight(null);
+    setPendingFrame(null);
+    setEditingFrame(null);
 
     void (async () => {
       const item = getCachedRegularItem(itemID);
@@ -151,6 +180,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
   }, [attachmentID, blocks]);
 
   const highlights = useAttachmentHighlights(attachmentID);
+  const frames = useAttachmentFrames(attachmentID);
   const libraryID = useMemo(() => {
     if (attachmentID == null) return null;
     try {
@@ -519,6 +549,177 @@ export function WatchPage({ itemID }: WatchPageProps) {
     }
   }, [attachmentID, editingHighlight, highlightBusy]);
 
+  const clearFrameUi = useCallback(() => {
+    setPendingFrame(null);
+    setEditingFrame(null);
+  }, []);
+
+  const onCaptureFrame = useCallback(async () => {
+    if (frameBusy || !data || attachmentID == null) return;
+    const player = playerRef.current;
+    if (!player?.captureFrame) return;
+    setFrameBusy(true);
+    clearCreateSession();
+    setEditingHighlight(null);
+    setEditingFrame(null);
+    try {
+      const blob = await player.captureFrame();
+      if (!blob) {
+        ztoolkit.log("WatchPage: captureFrame returned null");
+        return;
+      }
+      const dataUrl = await blobToDataUrl(blob);
+      const timeMs = Math.floor(
+        (player.getCurrentTime?.() ?? currentTimeMs / 1000) * 1000,
+      );
+      const offsetMs = snapOffsetToCaptionLine(data.lines, timeMs);
+      const host = transcriptSectionRef.current?.getBoundingClientRect();
+      const anchor: SelectionAnchor = host
+        ? {
+            clientX: host.left + Math.min(120, host.width * 0.35),
+            clientY: host.top + 48,
+          }
+        : { clientX: 80, clientY: 80 };
+      setPendingFrame({ dataUrl, offsetMs, anchor });
+    } catch (err) {
+      ztoolkit.log("WatchPage: capture frame failed", err);
+    } finally {
+      setFrameBusy(false);
+    }
+  }, [
+    attachmentID,
+    clearCreateSession,
+    currentTimeMs,
+    data,
+    frameBusy,
+  ]);
+
+  const onFrameCreate = useCallback(
+    async (color: string, comment: string) => {
+      if (!pendingFrame || frameBusy || attachmentID == null || !data) return;
+      const attachment = Zotero.Items.get(attachmentID);
+      if (!attachment) return;
+      setFrameBusy(true);
+      try {
+        const frame: TranscriptFrame = {
+          id: generateFrameId(),
+          offsetMs: pendingFrame.offsetMs,
+          dataUrl: pendingFrame.dataUrl,
+        };
+        const cleaned = comment.trim();
+        const nextData = await writeTranscriptFrame(attachment, frame, {
+          color,
+          ...(cleaned ? { comment: cleaned } : {}),
+        });
+        setData(nextData);
+        invalidateAttachmentFrames(attachmentID);
+        const view: TranscriptFrameView = {
+          ...frame,
+          color,
+          ...(cleaned ? { comment: cleaned } : {}),
+        };
+        setPendingFrame(null);
+        setEditingFrame({
+          frame: view,
+          anchor: pendingFrame.anchor,
+        });
+      } catch (err) {
+        ztoolkit.log("WatchPage: write frame failed", err);
+      } finally {
+        setFrameBusy(false);
+      }
+    },
+    [attachmentID, data, frameBusy, pendingFrame],
+  );
+
+  const onFrameClick = useCallback(
+    (frame: TranscriptFrameView, anchor: SelectionAnchor) => {
+      clearCreateSession();
+      setPendingFrame(null);
+      setEditingHighlight(null);
+      onSeek(frame.offsetMs);
+      setEditingFrame((prev) =>
+        prev?.frame.id === frame.id ? null : { frame, anchor },
+      );
+    },
+    [clearCreateSession, onSeek],
+  );
+
+  const editingFrameIdRef = useRef<string | null>(null);
+  editingFrameIdRef.current = editingFrame?.frame.id ?? null;
+
+  const onEditFrameColor = useCallback(
+    async (color: string) => {
+      if (!editingFrame || frameBusy || attachmentID == null) return;
+      const id = editingFrame.frame.id;
+      const attachment = Zotero.Items.get(attachmentID);
+      if (!attachment) return;
+      setFrameBusy(true);
+      try {
+        // Annotation-only on the frames PDF.
+        await updateTranscriptFrame(attachment, id, { color });
+        invalidateAttachmentFrames(attachmentID);
+        setEditingFrame((prev) =>
+          prev && prev.frame.id === id
+            ? { ...prev, frame: { ...prev.frame, color } }
+            : prev,
+        );
+      } catch (err) {
+        ztoolkit.log("WatchPage: frame recolor failed", err);
+      } finally {
+        setFrameBusy(false);
+      }
+    },
+    [attachmentID, editingFrame, frameBusy],
+  );
+
+  const onEditFrameComment = useCallback(
+    async (comment: string) => {
+      const id = editingFrameIdRef.current;
+      if (id == null || attachmentID == null) return;
+      const attachment = Zotero.Items.get(attachmentID);
+      if (!attachment) return;
+      try {
+        // Annotation-only on the frames PDF.
+        await updateTranscriptFrame(attachment, id, { comment });
+        invalidateAttachmentFrames(attachmentID);
+        const cleaned = comment.trim();
+        setEditingFrame((prev) =>
+          prev && prev.frame.id === id
+            ? {
+                ...prev,
+                frame: {
+                  ...prev.frame,
+                  comment: cleaned || undefined,
+                },
+              }
+            : prev,
+        );
+      } catch (err) {
+        ztoolkit.log("WatchPage: frame comment failed", err);
+      }
+    },
+    [attachmentID],
+  );
+
+  const onRemoveFrame = useCallback(async () => {
+    if (!editingFrame || frameBusy || attachmentID == null) return;
+    const id = editingFrame.frame.id;
+    const attachment = Zotero.Items.get(attachmentID);
+    if (!attachment) return;
+    setFrameBusy(true);
+    try {
+      setEditingFrame(null);
+      const nextData = await deleteTranscriptFrame(attachment, id);
+      setData(nextData);
+      invalidateAttachmentFrames(attachmentID);
+    } catch (err) {
+      ztoolkit.log("WatchPage: remove frame failed", err);
+    } finally {
+      setFrameBusy(false);
+    }
+  }, [attachmentID, editingFrame, frameBusy]);
+
   const onSelectionAnchorChange = useCallback(
     (publish: {
       anchor: SelectionAnchor | null;
@@ -557,31 +758,50 @@ export function WatchPage({ itemID }: WatchPageProps) {
       createSessionRef.current = next;
       setCreateSession(next);
       setEditingHighlight(null);
+      setPendingFrame(null);
+      setEditingFrame(null);
     },
     [],
   );
 
   const popoverPos = (() => {
-    const anchor = editingHighlight?.anchor ?? createSession?.anchor ?? null;
+    const anchor =
+      editingFrame?.anchor ??
+      pendingFrame?.anchor ??
+      editingHighlight?.anchor ??
+      createSession?.anchor ??
+      null;
     if (!anchor || !transcriptSectionRef.current) return null;
     const host = transcriptSectionRef.current.getBoundingClientRect();
     const listed = isHighlightDescriptionsActive();
-    const popoverW = listed
-      ? editingHighlight
+    const frameMode = !!(editingFrame || pendingFrame);
+    const popoverW = frameMode
+      ? listed
         ? 280
-        : 220
-      : editingHighlight
-        ? 260
-        : 196;
-    const popoverH = listed
-      ? editingHighlight
-        ? 380
-        : 230
-      : editingHighlight
-        ? 260
-        : 36;
+        : 260
+      : listed
+        ? editingHighlight
+          ? 280
+          : 220
+        : editingHighlight
+          ? 260
+          : 196;
+    const popoverH = frameMode
+      ? listed
+        ? 420
+        : 320
+      : listed
+        ? editingHighlight
+          ? 380
+          : 230
+        : editingHighlight
+          ? 260
+          : 36;
     let left = anchor.clientX - host.left;
-    let top = anchor.clientY - host.top - (editingHighlight ? 0 : popoverH / 2);
+    let top =
+      anchor.clientY -
+      host.top -
+      (editingHighlight || editingFrame || pendingFrame ? 0 : popoverH / 2);
 
     if (left + popoverW > host.width - 8) {
       left = Math.max(8, anchor.clientX - host.left - popoverW - 16);
@@ -610,6 +830,22 @@ export function WatchPage({ itemID }: WatchPageProps) {
       );
     }
   }, [highlights, editingHighlight]);
+
+  useEffect(() => {
+    if (!editingFrame) return;
+    const fresh = frames.find((f) => f.id === editingFrame.frame.id);
+    if (!fresh) {
+      setEditingFrame(null);
+      return;
+    }
+    if (
+      fresh.color !== editingFrame.frame.color ||
+      fresh.comment !== editingFrame.frame.comment ||
+      fresh.dataUrl !== editingFrame.frame.dataUrl
+    ) {
+      setEditingFrame((prev) => (prev ? { ...prev, frame: fresh } : prev));
+    }
+  }, [frames, editingFrame]);
 
   const onSplitterPointerDown = useCallback(
     (event: PointerEvent) => {
@@ -672,6 +908,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
   const iconDisplay = chromeSkinUrl("20/universal/cog.svg");
   const iconItemPane = chromeSkinUrl("20/universal/sidebar.svg");
   const iconOpen = chromeSkinUrl("16/universal/view.svg");
+  const iconFrame = chromeSkinUrl("16/universal/annotate-area.svg");
 
   const openItemPane = useCallback(() => {
     const win = Zotero.getMainWindow();
@@ -769,6 +1006,16 @@ export function WatchPage({ itemID }: WatchPageProps) {
           </button>
           <button
             type="button"
+            className="yt-watch-tool-btn"
+            disabled={frameBusy}
+            onClick={() => void onCaptureFrame()}
+            title={getString("watch-frame-capture")}
+          >
+            <img src={iconFrame} alt="" width={14} height={14} />
+            <span>{getString("watch-frame-capture")}</span>
+          </button>
+          <button
+            type="button"
             className={`yt-watch-tool-btn${displayOpen ? " active" : ""}`}
             aria-expanded={displayOpen}
             aria-haspopup="dialog"
@@ -859,7 +1106,34 @@ export function WatchPage({ itemID }: WatchPageProps) {
             </button>
           </div>
         </div>
-        {popoverPos && editingHighlight ? (
+        {popoverPos && editingFrame ? (
+          <FramePopover
+            mode="edit"
+            left={popoverPos.left}
+            top={popoverPos.top}
+            busy={frameBusy}
+            frame={editingFrame.frame}
+            onColor={(color) => void onEditFrameColor(color)}
+            onComment={(comment) => void onEditFrameComment(comment)}
+            onRemove={() => void onRemoveFrame()}
+            onClose={() => setEditingFrame(null)}
+          />
+        ) : null}
+        {popoverPos && pendingFrame && !editingFrame ? (
+          <FramePopover
+            mode="create"
+            left={popoverPos.left}
+            top={popoverPos.top}
+            busy={frameBusy}
+            previewUrl={pendingFrame.dataUrl}
+            onCreate={(color, comment) => void onFrameCreate(color, comment)}
+            onCancel={clearFrameUi}
+          />
+        ) : null}
+        {popoverPos &&
+        editingHighlight &&
+        !editingFrame &&
+        !pendingFrame ? (
           <HighlightPopover
             mode="edit"
             left={popoverPos.left}
@@ -875,6 +1149,8 @@ export function WatchPage({ itemID }: WatchPageProps) {
         ) : null}
         {popoverPos &&
         !editingHighlight &&
+        !editingFrame &&
+        !pendingFrame &&
         createSession &&
         createSession.ranges.length > 0 &&
         libraryID != null ? (
@@ -895,6 +1171,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
           autoscroll={autoscroll}
           jumpToken={jumpToken}
           highlights={highlights}
+          frames={frames}
           paragraphMode={paragraphMode}
           pendingRanges={createSession?.ranges ?? []}
           findMatches={findMatches}
@@ -904,6 +1181,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
           onSeek={onSeek}
           onSelectionAnchor={onSelectionAnchorChange}
           onMarkClick={onMarkClick}
+          onFrameClick={onFrameClick}
         />
       </div>
     </div>

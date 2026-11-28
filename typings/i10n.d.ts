@@ -3,6 +3,7 @@
 /* eslint-disable */
 // @ts-nocheck
 export type FluentMessageId =
+  | 'frames-pdf-title'
   | 'item-menuitem-get-transcript'
   | 'menuitem-get-transcript'
   | 'menuitem-watch-transcript'
@@ -55,6 +56,8 @@ export type FluentMessageId =
   | 'watch-find-none'
   | 'watch-find-placeholder'
   | 'watch-find-prev'
+  | 'watch-frame'
+  | 'watch-frame-capture'
   | 'watch-highlight'
   | 'watch-highlight-comment-placeholder'
   | 'watch-highlight-remove'

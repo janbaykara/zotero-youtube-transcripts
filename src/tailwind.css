@@ -1232,7 +1232,8 @@ button.yt-watch-color-swatch:disabled {
 /* While dragging a highlight selection, ignore gutters so the caret can
    move into the next caption line. */
 .yt-watch-transcript-pane.is-selecting .yt-watch-line-time,
-.yt-watch-transcript-pane.is-selecting .yt-watch-line-comment {
+.yt-watch-transcript-pane.is-selecting .yt-watch-line-comment,
+.yt-watch-transcript-pane.is-selecting .yt-watch-line-frame {
   pointer-events: none;
 }
 
@@ -1339,6 +1340,99 @@ button.yt-watch-color-swatch:disabled {
 
 .yt-watch-line.has-comment .yt-watch-line-comments {
   pointer-events: auto;
+}
+
+.yt-watch-line-frame {
+  appearance: none;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.45rem;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -moz-user-select: none;
+  pointer-events: none;
+}
+
+.yt-watch-line.has-comment .yt-watch-line-frame {
+  pointer-events: auto;
+}
+
+.yt-watch-line-frame-thumb {
+  flex: 0 0 auto;
+  display: block;
+  width: 56px;
+  height: 42px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fill-secondary, #888) 18%, transparent);
+}
+
+.yt-watch-line-frame-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.yt-watch-line-frame-caption {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 0.1rem;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 400;
+  color: color-mix(
+    in srgb,
+    var(--fill-secondary, GrayText) 82%,
+    var(--fill-primary, CanvasText)
+  );
+  opacity: 0.9;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: none;
+  -moz-user-select: none;
+}
+
+.yt-watch-line-frame:hover .yt-watch-line-frame-thumb {
+  outline: 2px solid var(--accent-blue, #2ea8e5);
+  outline-offset: 1px;
+}
+
+.yt-watch-line-frame:hover .yt-watch-line-frame-caption {
+  opacity: 1;
+  color: color-mix(
+    in srgb,
+    var(--fill-secondary, GrayText) 60%,
+    var(--fill-primary, CanvasText)
+  );
+}
+
+.yt-watch-line-frame:focus-visible .yt-watch-line-frame-thumb {
+  outline: 2px solid var(--accent-blue, #2ea8e5);
+  outline-offset: 2px;
+}
+
+.yt-watch-line-frame-follow {
+  margin-top: 0.35rem;
+}
+
+.yt-watch-frame-popover-preview {
+  display: block;
+  width: 100%;
+  max-height: 120px;
+  object-fit: contain;
+  border-radius: 3px;
+  margin-bottom: 0.5rem;
+  background: color-mix(in srgb, var(--fill-secondary, #888) 12%, transparent);
 }
 
 .yt-watch-line-comment {

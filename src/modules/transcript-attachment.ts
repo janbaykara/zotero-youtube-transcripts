@@ -2,12 +2,22 @@ import { getCachedItem } from "@janbaykara/zotero-cache";
 
 import {
   type EmbeddedTranscriptData,
+  extractLegacyFrameAnnotationFields,
   parseEmbeddedTranscriptData,
 } from "../transcript/embedded-data";
 import { formatTranscriptHtml } from "../transcript/format-html";
+import {
+  extractFramesFromHtml,
+  stripAllTranscriptFramesFromHtml,
+} from "../transcript/frames-html";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
 import { fetchAndAttachTranscript } from "./fetch-and-attach";
+import {
+  ensureFrameImageAnnotations,
+  migrateLegacyFrameFieldsToAnnotations,
+} from "./transcript-frame-annotations";
+import { findFramesPdfAttachment } from "./transcript-frames-pdf";
 import { buildWatchProtocolUrl } from "./watch-protocol-url";
 import {
   findTranscriptAttachment,
@@ -35,12 +45,19 @@ export async function readTranscriptAttachmentData(
 ): Promise<EmbeddedTranscriptData | null> {
   const file = await readTranscriptAttachmentHtml(attachment);
   if (!file) return null;
-  return parseEmbeddedTranscriptData(file.html);
+  const data = parseEmbeddedTranscriptData(file.html);
+  if (!data) return null;
+  // Captions-only view — ignore legacy frames[] if still present on disk.
+  if (data.frames) {
+    const { frames: _drop, ...rest } = data;
+    return rest;
+  }
+  return data;
 }
 
 /**
  * Rewrite older HTML attachments so each line has a stable #yt-l-* anchor
- * and the meta block links to the watch tab.
+ * and the meta block links to the watch tab. Strips legacy frame rows.
  */
 export async function ensureTranscriptLineAnchors(
   attachment: Zotero.Item,
@@ -57,11 +74,46 @@ export async function ensureTranscriptLineAnchors(
   const hasWatchTimestamps = /class="ts"><a href="zotero:\/\//.test(file.html);
   // Prefer CSS attr() timestamps so reader selections skip stamp text.
   const hasCssTimestamps = /data-time="/.test(file.html);
-  if (hasAnchors && hasWatchLink && hasWatchTimestamps && hasCssTimestamps) {
+  const hasLegacyFrames =
+    /yt-transcript-frame/.test(file.html) ||
+    /"frames"\s*:/.test(file.html) ||
+    !!data.frames?.length;
+
+  if (
+    hasAnchors &&
+    hasWatchLink &&
+    hasWatchTimestamps &&
+    hasCssTimestamps &&
+    !hasLegacyFrames
+  ) {
+    return;
+  }
+
+  // Fast path: only need to drop legacy frames (CSS/anchors already good).
+  if (
+    hasAnchors &&
+    hasWatchLink &&
+    hasWatchTimestamps &&
+    hasCssTimestamps &&
+    hasLegacyFrames
+  ) {
+    try {
+      const next = stripAllTranscriptFramesFromHtml(file.html);
+      if (next !== file.html) {
+        await Zotero.File.putContentsAsync(file.path, next);
+        ztoolkit.log("ensureTranscriptLineAnchors: stripped legacy HTML frames");
+      }
+    } catch (err) {
+      ztoolkit.log(
+        "ensureTranscriptLineAnchors: legacy frame strip failed",
+        err,
+      );
+    }
     return;
   }
 
   try {
+    // Captions-only regen — do not preserve frames in HTML.
     const html = formatTranscriptHtml(
       { title: data.title, lines: data.lines },
       data.url,
@@ -211,9 +263,64 @@ export async function ensureTranscriptAttachment(item: Zotero.Item): Promise<{
   }
 
   if (!data) return null;
+
+  // Capture legacy frames (+ annotation fields) before stripping HTML.
+  const fileBefore = await readTranscriptAttachmentHtml(attachment);
+  const legacyFrames = fileBefore
+    ? extractFramesFromHtml(fileBefore.html)
+    : [];
+  const legacyFields = fileBefore
+    ? extractLegacyFrameAnnotationFields(fileBefore.html)
+    : new Map();
+
   await ensureTranscriptLineAnchors(attachment, data, parent);
+  data = (await readTranscriptAttachmentData(attachment)) || data;
   await ensureTranscriptSnapshotAttachment(attachment, data.url);
   await repairTranscriptAnnotationPositions(attachment);
+
+  // Migrate legacy HTML frames onto the companion PDF, then strip HTML frames.
+  try {
+    await ensureFrameImageAnnotations(
+      attachment,
+      legacyFrames.length ? legacyFrames : undefined,
+    );
+  } catch (err) {
+    ztoolkit.log("ensureFrameImageAnnotations failed", err);
+  }
+
+  try {
+    const pdf = findFramesPdfAttachment(parent);
+    if (pdf && legacyFields.size > 0) {
+      await migrateLegacyFrameFieldsToAnnotations(pdf, legacyFields);
+    }
+  } catch (err) {
+    ztoolkit.log(
+      "ensureTranscriptAttachment: legacy frame field migrate failed",
+      err,
+    );
+  }
+
+  try {
+    const file = await readTranscriptAttachmentHtml(attachment);
+    if (file) {
+      const next = stripAllTranscriptFramesFromHtml(file.html);
+      if (next !== file.html) {
+        await Zotero.File.putContentsAsync(file.path, next);
+        data = parseEmbeddedTranscriptData(next) || data;
+        if (data.frames) {
+          const { frames: _drop, ...rest } = data;
+          data = rest;
+        }
+        ztoolkit.log("ensureTranscriptAttachment: stripped legacy HTML frames");
+      }
+    }
+  } catch (err) {
+    ztoolkit.log(
+      "ensureTranscriptAttachment: HTML frame strip failed",
+      err,
+    );
+  }
+
   return { parent, attachment, data };
 }
 

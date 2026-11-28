@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
 import { findActiveBlockIndex } from "../../transcript/active-line";
 import { formatAnnotationCommentHtml } from "../../transcript/comment-html";
+import type { TranscriptFrameView } from "../../transcript/embedded-data";
 import { transcriptLineAnchorId } from "../../transcript/line-anchor";
 import { computeParagraphStarts } from "../../transcript/paragraph-breaks";
 import { formatTimestamp } from "../../transcript/timestamp";
@@ -18,6 +19,7 @@ import {
   type TranscriptSelectionRange,
 } from "../transcript-annotations";
 import type { TranscriptFindMatch } from "../transcript-find";
+import { getString } from "../../utils/locale";
 
 export type SelectionPublish = {
   anchor: SelectionAnchor | null;
@@ -37,6 +39,8 @@ interface TranscriptPaneProps {
   autoscroll: boolean;
   jumpToken: number;
   highlights: TranscriptHighlight[];
+  /** Frame snapshots from the companion PDF (gutter thumbnails). */
+  frames?: TranscriptFrameView[];
   /** Flow captions as continuous prose with paragraph breaks. */
   paragraphMode?: boolean;
   /** Frozen create-session ranges — painted after native selection is cleared. */
@@ -53,6 +57,7 @@ interface TranscriptPaneProps {
     highlight: TranscriptHighlight,
     anchor: SelectionAnchor,
   ) => void;
+  onFrameClick?: (frame: TranscriptFrameView, anchor: SelectionAnchor) => void;
 }
 
 type LineFindHit = {
@@ -77,6 +82,13 @@ function marksWithComments(
   marks: TranscriptHighlight[],
 ): TranscriptHighlight[] {
   return marks.filter((m) => !!m.comment?.trim());
+}
+
+function framesForLine(
+  frames: TranscriptFrameView[],
+  lineOffsetMs: number,
+): TranscriptFrameView[] {
+  return frames.filter((f) => f.offsetMs === lineOffsetMs);
 }
 
 /** Nested decorative marks (find + pending selection) around a text slice. */
@@ -262,6 +274,7 @@ export function TranscriptPane({
   autoscroll,
   jumpToken,
   highlights,
+  frames = [],
   paragraphMode = true,
   pendingRanges = [],
   findMatches = [],
@@ -271,6 +284,7 @@ export function TranscriptPane({
   onSeek,
   onSelectionAnchor,
   onMarkClick,
+  onFrameClick,
 }: TranscriptPaneProps) {
   const activeIndex = findActiveBlockIndex(blocks, currentTimeMs);
   const paragraphStarts = paragraphMode ? computeParagraphStarts(blocks) : null;
@@ -322,7 +336,7 @@ export function TranscriptPane({
       ro?.disconnect();
       win?.removeEventListener("resize", place);
     };
-  }, [paragraphMode, blocks, highlights, pendingRanges, findMatches]);
+  }, [paragraphMode, blocks, highlights, frames, pendingRanges, findMatches]);
 
   useEffect(() => {
     if (findActive) return;
@@ -431,9 +445,10 @@ export function TranscriptPane({
       }
       if (
         closestIn(event.target, ".yt-watch-mark") ||
-        closestIn(event.target, ".yt-watch-line-comment")
+        closestIn(event.target, ".yt-watch-line-comment") ||
+        closestIn(event.target, ".yt-watch-line-frame")
       ) {
-        // Existing highlight/comment click → edit UI, not create-from-selection.
+        // Existing highlight/comment/frame click → edit UI, not create-from-selection.
         pointerDownRef.current = false;
         dragStartCaretRef.current = null;
         pane.classList.remove("is-selecting");
@@ -545,6 +560,9 @@ export function TranscriptPane({
               paragraphMode &&
               pendingContinues(linePendingHits, text.length, nextPendingHits);
             const commentedMarks = marksWithComments(lineMarks);
+            const lineFrames = framesForLine(frames, block.quoteTimeOffset);
+            const hasGutter =
+              commentedMarks.length > 0 || lineFrames.length > 0;
             const timeLabel = formatTimestamp(block.quoteTimeOffset);
             const anchorId = transcriptLineAnchorId(block.quoteTimeOffset);
             const paragraphStart = !!paragraphStarts?.[index];
@@ -556,7 +574,7 @@ export function TranscriptPane({
                 <div
                   ref={active ? activeRef : undefined}
                   className={`yt-watch-line${active ? " active" : ""}${
-                    commentedMarks.length > 0 ? " has-comment" : ""
+                    hasGutter ? " has-comment" : ""
                   }`}
                 >
                   {/*
@@ -581,7 +599,7 @@ export function TranscriptPane({
                       // Highlights / comments own their clicks.
                       if (
                         target?.closest?.(
-                          ".yt-watch-mark, .yt-watch-line-comment, a",
+                          ".yt-watch-mark, .yt-watch-line-comment, .yt-watch-line-frame, a",
                         )
                       ) {
                         return;
@@ -615,8 +633,66 @@ export function TranscriptPane({
                     title={timeLabel}
                     onClick={() => onSeek(block.quoteTimeOffset)}
                   />
-                  {commentedMarks.length > 0 ? (
+                  {hasGutter ? (
                     <div className="yt-watch-line-comments">
+                      {lineFrames.map((frame, frameIndex) => {
+                        const frameComment = frame.comment?.trim() || "";
+                        return (
+                          <button
+                            key={`frame-${frame.id}`}
+                            type="button"
+                            className={`yt-watch-line-frame${
+                              frameComment ? " has-caption" : ""
+                            }${
+                              frameIndex > 0 || commentedMarks.length > 0
+                                ? " yt-watch-line-frame-follow"
+                                : ""
+                            }`}
+                            data-frame-id={frame.id}
+                            title={
+                              frameComment || getString("watch-frame")
+                            }
+                            aria-label={
+                              frameComment || getString("watch-frame")
+                            }
+                            onMouseDown={(event) => {
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              const el = event.currentTarget as HTMLElement;
+                              const rect = el.getBoundingClientRect();
+                              onFrameClick?.(frame, {
+                                clientX: rect.left,
+                                clientY: rect.top + rect.height / 2,
+                              });
+                            }}
+                          >
+                            <span
+                              className="yt-watch-line-frame-thumb"
+                              style={
+                                frame.color
+                                  ? {
+                                      boxShadow: `inset 0 0 0 2px ${frame.color}`,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <img
+                                src={frame.dataUrl}
+                                alt=""
+                                draggable={false}
+                              />
+                            </span>
+                            {frameComment ? (
+                              <span className="yt-watch-line-frame-caption">
+                                {frameComment}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
                       {commentedMarks.map((mark, commentIndex) => {
                         const commentHtml = formatAnnotationCommentHtml(
                           mark.comment,
@@ -626,7 +702,7 @@ export function TranscriptPane({
                           <div
                             key={`comment-${mark.id}`}
                             className={`yt-watch-line-comment${
-                              commentIndex > 0
+                              commentIndex > 0 || lineFrames.length > 0
                                 ? " yt-watch-line-comment-follow"
                                 : ""
                             }`}

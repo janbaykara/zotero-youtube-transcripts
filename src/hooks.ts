@@ -1,3 +1,7 @@
+import {
+  registerFrameAnnotationSync,
+  unregisterFrameAnnotationSync,
+} from "./modules/frame-annotation-sync";
 import { registerItemMenu } from "./modules/menu";
 import { registerNotifier, registerPrefs } from "./modules/notifier";
 import {
@@ -38,6 +42,7 @@ async function onStartup() {
   configureWorkspacePackages();
   registerPrefs();
   registerNotifier();
+  registerFrameAnnotationSync();
   registerWatchProtocol();
   registerWatchTabAudioHook();
   watchTabSelectionNotifierID = registerWatchTabSelectionSync();
@@ -100,6 +105,7 @@ function onShutdown(): void {
   unregisterWatchProtocol();
   unregisterReaderWatchLinks();
   unregisterWatchTabAudioHook();
+  unregisterFrameAnnotationSync();
   if (watchTabSelectionNotifierID) {
     Zotero.Notifier.unregisterObserver(watchTabSelectionNotifierID);
     watchTabSelectionNotifierID = null;

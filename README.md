@@ -24,7 +24,12 @@
 - Right-click a YouTube item → **Get YouTube Transcript**
 - Optional auto-fetch when a YouTube item is added (off by default)
 - Stores `YouTube Transcript.html` as a child attachment with clickable timestamp links
+- Watch with transcript: play along, highlight captions, and capture video frames onto a companion PDF as standard Zotero image annotations
 - Preferences for caption language, country code, and lines-per-timestamp
+
+### Self-contained transcripts
+
+Captions stay useful **even if you uninstall this plugin**: the HTML attachment holds captions and timestamp links for Zotero’s built-in reader. Video frame snapshots live on a separate **YouTube Frames** PDF under the same item, as normal Zotero image annotations (sidebar thumbnails and comments), so they also remain after uninstall — they are not embedded in the HTML.
 
 ## Requirements
 
