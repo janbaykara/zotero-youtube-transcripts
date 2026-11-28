@@ -13,6 +13,12 @@ import {
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
 import { fetchAndAttachTranscript } from "./fetch-and-attach";
+import { formatTimestamp } from "../transcript/timestamp";
+import { parseTranscriptLineAnchorId } from "../transcript/line-anchor";
+import {
+  ensureHighlightAnnotationPageLabels,
+  isTimestampPageLabel,
+} from "./transcript-annotations";
 import {
   ensureFrameImageAnnotations,
   migrateLegacyFrameFieldsToAnnotations,
@@ -218,6 +224,10 @@ export async function repairTranscriptAnnotationPositions(
     };
     try {
       ann.annotationPosition = JSON.stringify(pos);
+      const offsetMs = parseTranscriptLineAnchorId(id);
+      if (offsetMs != null && !isTimestampPageLabel(ann.annotationPageLabel)) {
+        ann.annotationPageLabel = formatTimestamp(offsetMs);
+      }
       await ann.saveTx();
     } catch (err) {
       ztoolkit.log("repairTranscriptAnnotationPositions failed", err);
@@ -277,6 +287,18 @@ export async function ensureTranscriptAttachment(item: Zotero.Item): Promise<{
   data = (await readTranscriptAttachmentData(attachment)) || data;
   await ensureTranscriptSnapshotAttachment(attachment, data.url);
   await repairTranscriptAnnotationPositions(attachment);
+  try {
+    const n = await ensureHighlightAnnotationPageLabels(attachment);
+    if (n > 0) {
+      ztoolkit.log(
+        "ensureTranscriptAttachment: set timestamp pageLabels on",
+        n,
+        "highlights",
+      );
+    }
+  } catch (err) {
+    ztoolkit.log("ensureHighlightAnnotationPageLabels failed", err);
+  }
 
   // Migrate legacy HTML frames onto the companion PDF, then strip HTML frames.
   try {

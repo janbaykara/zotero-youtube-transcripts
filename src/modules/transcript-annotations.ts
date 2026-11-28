@@ -217,7 +217,83 @@ export function selectionAnchorInTranscript(
 
 function isHighlightItem(item: Zotero.Item): boolean {
   const type = item.annotationType as unknown;
-  return type === "highlight" || type === 1 || type === "1";
+  return (
+    type === "highlight" ||
+    type === "underline" ||
+    type === 1 ||
+    type === "1" ||
+    type === 5 ||
+    type === "5"
+  );
+}
+
+/** True when pageLabel already looks like a video timestamp (MM:SS / HH:MM:SS). */
+export function isTimestampPageLabel(label: string | null | undefined): boolean {
+  return /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(label || "").trim());
+}
+
+/**
+ * Resolve caption offset for a transcript highlight from CssSelector `#yt-l-*`
+ * or the HTML numeric sortIndex.
+ */
+export function offsetMsFromHighlightAnnotation(
+  ann: Zotero.Item,
+): number | null {
+  const position = parsePosition(ann.annotationPosition);
+  if (position?.type === "CssSelector" && typeof position.value === "string") {
+    const anchored = parseTranscriptLineAnchorId(position.value);
+    if (anchored != null) return anchored;
+  }
+  const sort = String(ann.annotationSortIndex ?? "").trim();
+  if (/^\d{7,8}$/.test(sort)) {
+    return Math.max(0, parseInt(sort, 10) || 0);
+  }
+  return null;
+}
+
+/**
+ * Ensure highlight/underline annotations show a timestamp page label in the
+ * reader sidebar (`Page 03:03`), matching frame image annotations.
+ */
+export async function ensureHighlightAnnotationPageLabels(
+  attachment: Zotero.Item,
+): Promise<number> {
+  if (attachment.attachmentContentType !== "text/html") return 0;
+  try {
+    await attachment.loadDataType?.("childItems");
+  } catch {
+    // ignore
+  }
+  let annotations: Zotero.Item[];
+  try {
+    annotations = attachment.getAnnotations?.(false) || [];
+  } catch {
+    return 0;
+  }
+
+  let updated = 0;
+  for (const ann of annotations) {
+    if (!isHighlightItem(ann)) continue;
+    if (ann.deleted) continue;
+    if (isTimestampPageLabel(ann.annotationPageLabel)) continue;
+
+    const offsetMs = offsetMsFromHighlightAnnotation(ann);
+    if (offsetMs == null) continue;
+
+    const label = formatTimestamp(offsetMs);
+    try {
+      ann.annotationPageLabel = label;
+      await ann.saveTx({ skipSelect: true } as any);
+      updated += 1;
+    } catch (err) {
+      ztoolkit.log(
+        "ensureHighlightAnnotationPageLabels failed",
+        ann.key,
+        err,
+      );
+    }
+  }
+  return updated;
 }
 
 function parsePosition(
