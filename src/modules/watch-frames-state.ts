@@ -1,6 +1,6 @@
 /**
  * Watch-tab frame thumbnails + annotation meta, mirrored into Jotai.
- * Source of truth: companion frames PDF image annotations (cache PNGs).
+ * Source of truth: image annotations on the unified transcript PDF (cache PNGs).
  */
 
 import { atom, useAtomValue, type PrimitiveAtom } from "jotai";
@@ -12,15 +12,13 @@ import {
 
 import type { TranscriptFrameView } from "../transcript/embedded-data";
 import {
+  findFrameHostPdf,
   isFrameAnnotation,
+  isFrameHostPdfAttachment,
   isPdfFrameImageAnnotation,
   listPdfFrameAnnotations,
 } from "./transcript-frame-annotations";
-import {
-  findFramesPdfAttachment,
-  isFramesPdfAttachment,
-  parentItemForFrames,
-} from "./transcript-frames-pdf";
+import { isTranscriptPdfAttachment } from "./transcript-pdf";
 
 type FrameCache = {
   frames: TranscriptFrameView[];
@@ -71,8 +69,9 @@ async function loadFrames(
     return [];
   }
 
-  const parent = parentItemForFrames(attachment);
-  const pdf = parent ? findFramesPdfAttachment(parent) : null;
+  const pdf = isTranscriptPdfAttachment(attachment)
+    ? attachment
+    : findFrameHostPdf(attachment);
   ensureCache(transcriptAttachmentID).pdfAttachmentID = pdf?.id ?? null;
 
   if (!pdf) {
@@ -183,7 +182,10 @@ function isRelevantAttachmentEvent(
     const item = Zotero.Items.get(id);
     if (!item) continue;
     try {
-      if (isFramesPdfAttachment(item) && (pdfID == null || item.id === pdfID)) {
+      if (
+        isFrameHostPdfAttachment(item) &&
+        (pdfID == null || item.id === pdfID || item.id === attachmentID)
+      ) {
         return true;
       }
       if (

@@ -20,10 +20,10 @@ let notifierID: string | null = null;
 function isTranscriptAttachment(item: Zotero.Item): boolean {
   if (!item.isAttachment()) return false;
   if (item.getField("title") === TRANSCRIPT_ATTACHMENT_TITLE) return true;
-  return (
-    item.attachmentContentType === "text/html" &&
-    item.getTags().some((t) => t.tag === TRANSCRIPT_TAG)
-  );
+  const tagged = item.getTags().some((t) => t.tag === TRANSCRIPT_TAG);
+  if (!tagged) return false;
+  const ct = item.attachmentContentType;
+  return ct === "application/pdf" || ct === "text/html";
 }
 
 function isWatchHref(href: string | null | undefined): boolean {

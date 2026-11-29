@@ -1,3 +1,8 @@
+import type {
+  PdfRect,
+  TranscriptPdfLayout,
+  TranscriptPdfLayoutLine,
+} from "../transcript/format-pdf";
 import type { TranscriptBlock } from "../transcript/types";
 import {
   parseTranscriptLineAnchorId,
@@ -5,6 +10,8 @@ import {
 } from "../transcript/line-anchor";
 import { buildSnapshotHighlightPosition } from "../transcript/snapshot-position";
 import { formatTimestamp } from "../transcript/timestamp";
+import { sortIndexForOffset } from "./transcript-frame-annotations";
+import { readTranscriptPdfLayout } from "./transcript-pdf";
 
 export interface TranscriptSelectionRange {
   lineOffsetMs: number;
@@ -233,8 +240,8 @@ export function isTimestampPageLabel(label: string | null | undefined): boolean 
 }
 
 /**
- * Resolve caption offset for a transcript highlight from CssSelector `#yt-l-*`
- * or the HTML numeric sortIndex.
+ * Resolve caption offset for a transcript highlight from CssSelector `#yt-l-*`,
+ * timestamp pageLabel, or numeric sortIndex.
  */
 export function offsetMsFromHighlightAnnotation(
   ann: Zotero.Item,
@@ -244,7 +251,22 @@ export function offsetMsFromHighlightAnnotation(
     const anchored = parseTranscriptLineAnchorId(position.value);
     if (anchored != null) return anchored;
   }
+  const label = String(ann.annotationPageLabel || "").trim();
+  if (isTimestampPageLabel(label)) {
+    const parts = label.split(":").map((p) => parseInt(p, 10) || 0);
+    if (parts.length === 3) {
+      return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+    }
+    if (parts.length === 2) {
+      return (parts[0] * 60 + parts[1]) * 1000;
+    }
+  }
   const sort = String(ann.annotationSortIndex ?? "").trim();
+  // PDF form: page|seconds|msRemainder (same encoding as frame anns).
+  const pdf = /^(\d{5})\|(\d{6})\|(\d{5})$/.exec(sort);
+  if (pdf) {
+    return parseInt(pdf[2], 10) * 1000 + parseInt(pdf[3], 10);
+  }
   if (/^\d{7,8}$/.test(sort)) {
     return Math.max(0, parseInt(sort, 10) || 0);
   }
@@ -258,7 +280,8 @@ export function offsetMsFromHighlightAnnotation(
 export async function ensureHighlightAnnotationPageLabels(
   attachment: Zotero.Item,
 ): Promise<number> {
-  if (attachment.attachmentContentType !== "text/html") return 0;
+  const ct = attachment.attachmentContentType;
+  if (ct !== "text/html" && ct !== "application/pdf") return 0;
   try {
     await attachment.loadDataType?.("childItems");
   } catch {
@@ -714,6 +737,88 @@ async function readAttachmentHtml(
   }
 }
 
+function layoutLineForOffset(
+  layout: TranscriptPdfLayout,
+  offsetMs: number,
+): TranscriptPdfLayoutLine | null {
+  const exact = layout.lines.find((l) => l.offsetMs === offsetMs);
+  if (exact) return exact;
+  // Nearest earlier line (watch blocks vs floored layout offsets).
+  let best: TranscriptPdfLayoutLine | null = null;
+  for (const line of layout.lines) {
+    if (line.offsetMs <= offsetMs) best = line;
+    else break;
+  }
+  return best;
+}
+
+/**
+ * Clip a visual-run rect to the [start, end) character range within that run.
+ * Uses horizontal proportion by character index (matches Helvetica caption runs).
+ */
+export function clipRunRectForChars(
+  rect: PdfRect,
+  runStart: number,
+  runEnd: number,
+  selStart: number,
+  selEnd: number,
+): PdfRect | null {
+  const from = Math.max(runStart, selStart);
+  const to = Math.min(runEnd, selEnd);
+  if (to <= from) return null;
+  const runLen = Math.max(1, runEnd - runStart);
+  const [x1, y1, x2, y2] = rect;
+  const width = x2 - x1;
+  const left = x1 + ((from - runStart) / runLen) * width;
+  const right = x1 + ((to - runStart) / runLen) * width;
+  return [left, y1, Math.max(left + 1.5, right), y2];
+}
+
+/**
+ * Build PDF highlight position from layout runs, clipped to the selected
+ * character ranges (not the full line box).
+ */
+export function buildPdfHighlightPosition(
+  layout: TranscriptPdfLayout,
+  ranges: TranscriptSelectionRange[],
+): { pageIndex: number; rects: number[][] } | null {
+  const usable = ranges.filter((r) => r.text.trim() && r.end > r.start);
+  if (usable.length === 0) return null;
+
+  const rects: number[][] = [];
+  let pageIndex: number | null = null;
+  for (const range of usable) {
+    const line = layoutLineForOffset(layout, range.lineOffsetMs);
+    if (!line) continue;
+    if (pageIndex == null) pageIndex = line.pageIndex;
+    if (line.pageIndex !== pageIndex) continue;
+
+    const runs =
+      line.runs?.length > 0
+        ? line.runs
+        : [
+            {
+              start: 0,
+              end: Math.max(range.end, line.text?.length ?? range.end),
+              rect: line.textRect,
+            },
+          ];
+
+    for (const run of runs) {
+      const clipped = clipRunRectForChars(
+        run.rect,
+        run.start,
+        run.end,
+        range.start,
+        range.end,
+      );
+      if (clipped) rects.push(clipped);
+    }
+  }
+  if (pageIndex == null || rects.length === 0) return null;
+  return { pageIndex, rects };
+}
+
 export async function createTranscriptHighlights(
   attachment: Zotero.Item,
   ranges: TranscriptSelectionRange[],
@@ -724,26 +829,10 @@ export async function createTranscriptHighlights(
   if (usable.length === 0) return [];
 
   const first = usable[0];
-  const html = await readAttachmentHtml(attachment);
-  const built = html ? buildSnapshotHighlightPosition(html, usable) : null;
-
-  // Fallback: single-line cell anchor (or first line only if HTML unavailable).
-  const position =
-    built?.position ??
-    ({
-      type: "CssSelector",
-      value: `#${transcriptLineAnchorId(first.lineOffsetMs)}`,
-      refinedBy: {
-        type: "TextPositionSelector",
-        start: first.start,
-        end: first.end,
-      },
-    } as const);
   const quote = (
-    built?.quote ||
-    (usable.length === 1
+    usable.length === 1
       ? usable[0].text.trim()
-      : joinedQuoteFromRanges(usable))
+      : joinedQuoteFromRanges(usable)
   )
     .replace(/\s+/g, " ")
     .trim();
@@ -762,10 +851,43 @@ export async function createTranscriptHighlights(
     ).DataObjectUtilities?.generateKey?.() ||
     Zotero.Utilities.generateObjectKey();
 
+  let position: object;
+  let sortIndex = String(first.lineOffsetMs).padStart(8, "0");
+
+  if (attachment.attachmentContentType === "application/pdf") {
+    const layout = await readTranscriptPdfLayout(attachment);
+    const pdfPos = layout ? buildPdfHighlightPosition(layout, usable) : null;
+    if (!pdfPos) {
+      ztoolkit.log(
+        "createTranscriptHighlights: no PDF layout rects for ranges",
+        first.lineOffsetMs,
+        "layoutLines",
+        layout?.lines.length ?? 0,
+      );
+      return [];
+    }
+    position = pdfPos;
+    // PDF reader requires PPPPP|OOOOOO|TTTTT — not the HTML 8-digit ms form.
+    sortIndex = sortIndexForOffset(first.lineOffsetMs, pdfPos.pageIndex);
+  } else {
+    // Legacy HTML snapshot path (migration only).
+    const html = await readAttachmentHtml(attachment);
+    const built = html ? buildSnapshotHighlightPosition(html, usable) : null;
+    position =
+      built?.position ??
+      ({
+        type: "CssSelector",
+        value: `#${transcriptLineAnchorId(first.lineOffsetMs)}`,
+        refinedBy: {
+          type: "TextPositionSelector",
+          start: first.start,
+          end: first.end,
+        },
+      } as const);
+    if (built?.sortIndex) sortIndex = built.sortIndex;
+  }
+
   try {
-    // Snapshot reader only accepts CssSelector refined by TextPositionSelector
-    // (TextQuoteSelector throws and crashes the reader). Multi-line selections
-    // use tbody + relative TextPosition — same shape as reader toSelector().
     const item = await Zotero.Annotations.saveFromJSON(attachment, {
       key,
       type: "highlight",
@@ -773,8 +895,7 @@ export async function createTranscriptHighlights(
       comment,
       color,
       pageLabel: formatTimestamp(first.lineOffsetMs),
-      sortIndex:
-        built?.sortIndex ?? String(first.lineOffsetMs).padStart(8, "0"),
+      sortIndex,
       position,
     } as any);
     if (item && tags.length > 0) {

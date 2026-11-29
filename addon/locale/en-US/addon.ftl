@@ -54,4 +54,5 @@ watch-find-prev = Previous match
 watch-find-next = Next match
 watch-find-close = Close
 transcript-html-open-watch = Open watch tab
+transcript-pdf-title = YouTube Transcript
 frames-pdf-title = YouTube Frames

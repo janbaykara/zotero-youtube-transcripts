@@ -39,7 +39,7 @@ interface TranscriptPaneProps {
   autoscroll: boolean;
   jumpToken: number;
   highlights: TranscriptHighlight[];
-  /** Frame snapshots from the companion PDF (gutter thumbnails). */
+  /** Frame snapshots from transcript PDF image annotations (gutter thumbnails). */
   frames?: TranscriptFrameView[];
   /** Flow captions as continuous prose with paragraph breaks. */
   paragraphMode?: boolean;

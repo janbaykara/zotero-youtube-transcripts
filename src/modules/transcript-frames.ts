@@ -1,4 +1,7 @@
-import type { EmbeddedTranscriptData, TranscriptFrame } from "../transcript/embedded-data";
+import type {
+  EmbeddedTranscriptData,
+  TranscriptFrame,
+} from "../transcript/embedded-data";
 import {
   extractFramesFromHtml,
   htmlHasTranscriptFrame,
@@ -7,22 +10,32 @@ import {
   stripAllTranscriptFramesFromHtml,
   stripTranscriptFrameAnnotationChrome,
 } from "../transcript/frames-html";
+import type { TranscriptPdfFrameInput } from "../transcript/format-pdf";
 import {
   deleteFrameImageAnnotation,
+  findFrameHostPdf,
   listPdfFrameAnnotations,
+  sealFrameAnnotationCaches,
   syncPdfFrameAnnotations,
   updateFrameImageAnnotation,
   type FrameAnnotationMeta,
+  type FrameLayoutPlacement,
 } from "./transcript-frame-annotations";
 import {
-  ensureFramesPdfAttachment,
-  findFramesPdfAttachment,
+  isFramesPdfAttachment,
   parentItemForFrames,
 } from "./transcript-frames-pdf";
+import {
+  isTranscriptPdfAttachment,
+  readTranscriptPdfEmbed,
+  rebuildTranscriptPdfWithFrames,
+  waitForTranscriptPdfFrames,
+} from "./transcript-pdf";
 import {
   readTranscriptAttachmentData,
   readTranscriptAttachmentHtml,
 } from "./transcript-attachment";
+import { withReadersSuspended } from "./suspend-pdf-readers";
 
 export type { TranscriptFrame };
 export {
@@ -60,16 +73,25 @@ export function generateFrameId(): string {
 
 async function requireParent(attachment: Zotero.Item): Promise<Zotero.Item> {
   const parent = parentItemForFrames(attachment);
-  if (!parent) throw new Error("Frames PDF requires a parent item");
+  if (!parent) throw new Error("Transcript PDF requires a parent item");
   return parent;
 }
 
 async function readCaptionData(
   attachment: Zotero.Item,
 ): Promise<EmbeddedTranscriptData> {
+  if (isTranscriptPdfAttachment(attachment)) {
+    const embed = await readTranscriptPdfEmbed(attachment);
+    if (!embed) throw new Error("Failed to parse transcript PDF");
+    return {
+      videoId: embed.videoId,
+      title: embed.title,
+      url: embed.url,
+      lines: embed.lines,
+    };
+  }
   const data = await readTranscriptAttachmentData(attachment);
   if (!data) throw new Error("Failed to parse transcript attachment");
-  // Captions-only — drop any legacy frames from the in-memory view.
   if (data.frames) {
     const { frames: _drop, ...rest } = data;
     return rest;
@@ -77,22 +99,100 @@ async function readCaptionData(
   return data;
 }
 
+function placementMapFromLayout(
+  layoutFrames: Array<{
+    id: string;
+    pageIndex: number;
+    imageRect: [number, number, number, number];
+  }>,
+): Map<string, FrameLayoutPlacement> {
+  const map = new Map<string, FrameLayoutPlacement>();
+  for (const f of layoutFrames) {
+    map.set(f.id, { pageIndex: f.pageIndex, imageRect: f.imageRect });
+  }
+  return map;
+}
+
+async function listExistingFrames(
+  attachment: Zotero.Item,
+): Promise<
+  Array<TranscriptFrame & FrameAnnotationMeta & { pageIndex: number }>
+> {
+  const pdf = isFrameHost(attachment)
+    ? attachment
+    : findFrameHostPdf(attachment);
+  if (!pdf) return [];
+  return listPdfFrameAnnotations(pdf);
+}
+
+function isFrameHost(item: Zotero.Item): boolean {
+  return isTranscriptPdfAttachment(item) || isFramesPdfAttachment(item);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Persist a captured frame on the companion PDF as a standard image annotation.
- * Does not write into the HTML transcript.
+ * Locked sequence so sidebar thumbnails cannot race the PDF rewrite:
+ * 0) close any open readers for this PDF (they page-crop stale pages into
+ *    Area thumbnails when Watch snapshots while the reader is open)
+ * 1) rebuild PDF bytes on disk
+ * 2) wait until embed lists every frame page
+ * 3) sync annotation positions
+ * 4) seal caches from captured PNGs
+ * 5) reopen readers; seal once more after they settle
+ */
+async function commitFramesToTranscriptPdf(
+  host: Zotero.Item,
+  nextFrames: TranscriptPdfFrameInput[],
+  metaById: Map<string, FrameAnnotationMeta>,
+): Promise<Zotero.Item> {
+  const attachment = await withReadersSuspended(host.id, async () => {
+    const rebuilt = await rebuildTranscriptPdfWithFrames(host, nextFrames);
+    if (!rebuilt) throw new Error("Failed to rebuild transcript PDF");
+
+    const ready = await waitForTranscriptPdfFrames(
+      rebuilt.attachment,
+      nextFrames.map((f) => f.id),
+    );
+    const layoutFrames = ready?.layout.frames ?? rebuilt.layout.frames;
+    const placement = placementMapFromLayout(layoutFrames);
+
+    await syncPdfFrameAnnotations(
+      rebuilt.attachment,
+      nextFrames,
+      metaById,
+      placement,
+    );
+    await sealFrameAnnotationCaches(rebuilt.attachment, nextFrames);
+    return rebuilt.attachment;
+  });
+  // Reopen can still trigger a page-crop; win with our captured PNGs.
+  await delay(200);
+  await sealFrameAnnotationCaches(attachment, nextFrames);
+  return attachment;
+}
+
+/**
+ * Persist a captured frame on the unified transcript PDF as page content +
+ * a standard image annotation. Color/comment live only on the annotation.
  */
 export async function writeTranscriptFrame(
   attachment: Zotero.Item,
   frame: TranscriptFrame,
   meta: FrameAnnotationMeta = {},
 ): Promise<EmbeddedTranscriptData> {
-  const parent = await requireParent(attachment);
-  const existingPdf = findFramesPdfAttachment(parent);
-  const existing = existingPdf
-    ? await listPdfFrameAnnotations(existingPdf)
-    : [];
+  await requireParent(attachment);
+  const host = isTranscriptPdfAttachment(attachment)
+    ? attachment
+    : findFrameHostPdf(attachment);
+  if (!host || !isTranscriptPdfAttachment(host)) {
+    throw new Error("Unified transcript PDF missing — open Watch to migrate");
+  }
 
-  const nextFrames: TranscriptFrame[] = [
+  const existing = await listPdfFrameAnnotations(host);
+  const nextFrames: TranscriptPdfFrameInput[] = [
     ...existing
       .filter((f) => f.id !== frame.id)
       .map((f) => ({
@@ -119,21 +219,8 @@ export async function writeTranscriptFrame(
     ...(meta.color?.trim() ? { color: meta.color.trim() } : {}),
   });
 
-  const pdf = await ensureFramesPdfAttachment(
-    parent,
-    nextFrames.map((f) => f.dataUrl),
-  );
-  if (!pdf) throw new Error("Failed to create frames PDF");
-  await syncPdfFrameAnnotations(pdf, nextFrames, metaById);
-
-  // Best-effort: drop any leftover legacy HTML frame rows.
-  try {
-    await stripLegacyHtmlFrames(attachment);
-  } catch (err) {
-    ztoolkit.log("writeTranscriptFrame: HTML strip failed", err);
-  }
-
-  return readCaptionData(attachment);
+  const pdf = await commitFramesToTranscriptPdf(host, nextFrames, metaById);
+  return readCaptionData(pdf);
 }
 
 export async function updateTranscriptFrame(
@@ -141,11 +228,14 @@ export async function updateTranscriptFrame(
   frameId: string,
   patch: FrameAnnotationMeta,
 ): Promise<EmbeddedTranscriptData> {
-  const parent = await requireParent(attachment);
-  const pdf = findFramesPdfAttachment(parent);
-  if (!pdf) throw new Error("Frames PDF missing");
+  const pdf = isFrameHost(attachment)
+    ? attachment
+    : findFrameHostPdf(attachment);
+  if (!pdf) throw new Error("Transcript PDF missing");
   await updateFrameImageAnnotation(pdf, frameId, patch);
-  return readCaptionData(attachment);
+  return readCaptionData(
+    isTranscriptPdfAttachment(attachment) ? attachment : pdf,
+  );
 }
 
 /**
@@ -155,6 +245,9 @@ export async function removeTranscriptFrameFromAttachment(
   attachment: Zotero.Item,
   frameId: string,
 ): Promise<EmbeddedTranscriptData> {
+  if (attachment.attachmentContentType !== "text/html") {
+    return readCaptionData(attachment);
+  }
   const file = await readTranscriptAttachmentHtml(attachment);
   if (!file) throw new Error("Transcript attachment file missing");
   if (!htmlHasTranscriptFrame(file.html, frameId)) {
@@ -169,12 +262,22 @@ export async function deleteTranscriptFrame(
   attachment: Zotero.Item,
   frameId: string,
 ): Promise<EmbeddedTranscriptData> {
-  const parent = await requireParent(attachment);
-  await deleteFrameImageAnnotation(attachment, frameId);
+  const host = isTranscriptPdfAttachment(attachment)
+    ? attachment
+    : findFrameHostPdf(attachment);
+  if (!host) {
+    return readCaptionData(attachment);
+  }
 
-  const pdf = findFramesPdfAttachment(parent);
-  const remaining = pdf ? await listPdfFrameAnnotations(pdf) : [];
-  const frames: TranscriptFrame[] = remaining
+  await deleteFrameImageAnnotation(host, frameId);
+
+  if (!isTranscriptPdfAttachment(host)) {
+    // Legacy frames-only PDF path — leave rebuild to sync helper.
+    return readCaptionData(attachment);
+  }
+
+  const remaining = await listPdfFrameAnnotations(host);
+  const frames: TranscriptPdfFrameInput[] = remaining
     .filter((f) => f.id !== frameId)
     .map((f) => ({
       id: f.id,
@@ -190,34 +293,24 @@ export async function deleteTranscriptFrame(
     if (m.comment || m.color) metaById.set(f.id, m);
   }
 
-  const nextPdf = await ensureFramesPdfAttachment(
-    parent,
-    frames.map((f) => f.dataUrl),
-  );
-  if (nextPdf && frames.length > 0) {
-    await syncPdfFrameAnnotations(nextPdf, frames, metaById);
+  if (frames.length === 0) {
+    const rebuilt = await rebuildTranscriptPdfWithFrames(host, []);
+    if (!rebuilt) throw new Error("Failed to rebuild transcript PDF");
+    return readCaptionData(rebuilt.attachment);
   }
-
-  try {
-    await stripLegacyHtmlFrames(attachment);
-  } catch {
-    // ignore
-  }
-
-  return readCaptionData(attachment);
+  const pdf = await commitFramesToTranscriptPdf(host, frames, metaById);
+  return readCaptionData(pdf);
 }
 
 /**
- * After a PDF image annotation is trashed externally, rebuild the PDF pages
+ * After a PDF image annotation is trashed externally, rebuild page content
  * from remaining annotation cache images and realign pageIndex.
  */
 export async function rebuildFramesPdfFromAnnotations(
   pdfAttachment: Zotero.Item,
 ): Promise<void> {
-  const parent = parentItemForFrames(pdfAttachment);
-  if (!parent) return;
   const remaining = await listPdfFrameAnnotations(pdfAttachment);
-  const frames: TranscriptFrame[] = remaining.map((f) => ({
+  const frames: TranscriptPdfFrameInput[] = remaining.map((f) => ({
     id: f.id,
     offsetMs: f.offsetMs,
     dataUrl: f.dataUrl,
@@ -229,18 +322,48 @@ export async function rebuildFramesPdfFromAnnotations(
     if (f.color) m.color = f.color;
     if (m.comment || m.color) metaById.set(f.id, m);
   }
+
+  if (isTranscriptPdfAttachment(pdfAttachment)) {
+    if (frames.length === 0) {
+      await rebuildTranscriptPdfWithFrames(pdfAttachment, []);
+      return;
+    }
+    await commitFramesToTranscriptPdf(pdfAttachment, frames, metaById);
+    return;
+  }
+
+  // Legacy companion frames PDF — rebuild full-bleed pages only.
+  const { ensureFramesPdfAttachment } = await import("./transcript-frames-pdf");
+  const { dataUrlDimensions } = await import("../transcript/frames-pdf");
+  const parent = parentItemForFrames(pdfAttachment);
+  if (!parent) return;
   const pdf = await ensureFramesPdfAttachment(
     parent,
     frames.map((f) => f.dataUrl),
   );
   if (pdf && frames.length > 0) {
-    await syncPdfFrameAnnotations(pdf, frames, metaById);
+    const placement = new Map<string, FrameLayoutPlacement>();
+    for (let i = 0; i < frames.length; i++) {
+      const dims = dataUrlDimensions(frames[i].dataUrl) || {
+        width: 1280,
+        height: 720,
+      };
+      placement.set(frames[i].id, {
+        pageIndex: i,
+        imageRect: [0, 0, dims.width, dims.height],
+      });
+    }
+    await syncPdfFrameAnnotations(pdf, frames, metaById, placement);
+    await sealFrameAnnotationCaches(pdf, frames);
+    await delay(120);
+    await sealFrameAnnotationCaches(pdf, frames);
   }
 }
 
 export async function stripLegacyHtmlFrames(
   attachment: Zotero.Item,
 ): Promise<boolean> {
+  if (attachment.attachmentContentType !== "text/html") return false;
   const file = await readTranscriptAttachmentHtml(attachment);
   if (!file) return false;
   const next = stripAllTranscriptFramesFromHtml(file.html);
@@ -269,3 +392,5 @@ export async function blobToDataUrl(blob: Blob): Promise<string> {
   const mime = blob.type || "image/jpeg";
   return `data:${mime};base64,${btoa(binary)}`;
 }
+
+export { listExistingFrames };

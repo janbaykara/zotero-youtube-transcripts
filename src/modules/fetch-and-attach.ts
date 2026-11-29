@@ -1,19 +1,17 @@
 import { getPref } from "../utils/prefs";
 import { getString } from "../utils/locale";
-import { formatTranscriptHtml } from "../transcript/format-html";
+import { extractVideoId } from "../youtube/url";
 import { fetchTranscript } from "../youtube/fetch";
 import {
   YouTubeIpBlockedError,
   YouTubeTranscriptError,
 } from "../youtube/types";
 import { zoteroHttp } from "./zotero-http";
-import { buildWatchProtocolUrl } from "./watch-protocol-url";
+import { ensureTranscriptPdfAttachment } from "./transcript-pdf";
 import {
   findTranscriptAttachment,
   getRegularItem,
   getYouTubeUrlFromItem,
-  TRANSCRIPT_ATTACHMENT_TITLE,
-  TRANSCRIPT_TAG,
 } from "./youtube-item";
 
 export interface FetchOptions {
@@ -67,7 +65,6 @@ export async function fetchAndAttachTranscript(
   try {
     const lang = String(getPref("lang") || "en");
     const country = String(getPref("country") || "US");
-    const timestampMod = Number(getPref("timestampMod") || 5);
 
     const transcript = await fetchTranscript(url, zoteroHttp, {
       lang,
@@ -79,44 +76,114 @@ export async function fetchAndAttachTranscript(
       progress: 70,
     });
 
-    const html = formatTranscriptHtml(transcript, url, {
-      timestampMod,
-      watchUrl: buildWatchProtocolUrl(parent),
-      watchLabel: getString("transcript-html-open-watch"),
-    });
-    if (!html) {
-      throw new Error("Formatted transcript was empty");
+    const videoId = extractVideoId(url) || "";
+    if (!videoId) {
+      throw new Error("Could not resolve YouTube video id");
     }
 
-    if (existing) {
+    // When replacing, trash legacy HTML; keep an existing PDF in place so
+    // annotation parent ids stay stable. Preserve frame images from existing
+    // PDF image-annotation caches so replaceExisting does not wipe snapshots.
+    let existingPdf =
+      existing?.attachmentContentType === "application/pdf" ? existing : null;
+    if (existing && existing !== existingPdf) {
       await Zotero.Items.trashTx(existing.id);
     }
 
-    const tmpFile = Zotero.getTempDirectory().clone();
-    tmpFile.append("YouTube Transcript.html");
-    await Zotero.File.putContentsAsync(tmpFile, html);
-
-    const attachment = await Zotero.Attachments.importFromFile({
-      file: tmpFile,
-      parentItemID: parent.id,
-      title: TRANSCRIPT_ATTACHMENT_TITLE,
-      contentType: "text/html",
-      charset: "utf-8",
-    });
-
-    // importFromFile creates LINK_MODE_IMPORTED_FILE; the snapshot reader (and
-    // CssSelector annotation positions) require LINK_MODE_IMPORTED_URL.
-    attachment.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_URL;
-    attachment.setField("url", url);
-    attachment.addTag(TRANSCRIPT_TAG);
-    await attachment.saveTx();
-
-    try {
-      if (tmpFile.exists()) {
-        tmpFile.remove(false);
+    let preservedFrames: Array<{
+      id: string;
+      offsetMs: number;
+      dataUrl: string;
+    }> = [];
+    const metaById = new Map<
+      string,
+      { comment?: string; color?: string }
+    >();
+    if (existingPdf) {
+      try {
+        const { listPdfFrameAnnotations } = await import(
+          "./transcript-frame-annotations"
+        );
+        const records = await listPdfFrameAnnotations(existingPdf);
+        preservedFrames = records.map((f) => ({
+          id: f.id,
+          offsetMs: f.offsetMs,
+          dataUrl: f.dataUrl,
+        }));
+        for (const f of records) {
+          const m: { comment?: string; color?: string } = {};
+          if (f.comment) m.comment = f.comment;
+          if (f.color) m.color = f.color;
+          if (m.comment || m.color) metaById.set(f.id, m);
+        }
+      } catch (err) {
+        ztoolkit.log("fetchAndAttachTranscript: preserve frames failed", err);
       }
-    } catch {
-      // Temp cleanup is best-effort.
+    }
+
+    const { withReadersSuspended } = await import("./suspend-pdf-readers");
+    const suspendId = existingPdf?.id ?? 0;
+    const runWrite = async () => {
+      const result = await ensureTranscriptPdfAttachment(parent, transcript, {
+        videoId,
+        url,
+        frames: preservedFrames,
+        existing: existingPdf,
+      });
+      if (!result) {
+        throw new Error("Formatted transcript PDF was empty");
+      }
+
+      if (preservedFrames.length > 0) {
+        try {
+          const {
+            sealFrameAnnotationCaches,
+            syncPdfFrameAnnotations,
+          } = await import("./transcript-frame-annotations");
+          const placement = new Map<
+            string,
+            {
+              pageIndex: number;
+              imageRect: [number, number, number, number];
+            }
+          >();
+          for (const f of result.layout.frames) {
+            placement.set(f.id, {
+              pageIndex: f.pageIndex,
+              imageRect: f.imageRect,
+            });
+          }
+          await syncPdfFrameAnnotations(
+            result.attachment,
+            preservedFrames,
+            metaById,
+            placement,
+          );
+          await sealFrameAnnotationCaches(result.attachment, preservedFrames);
+        } catch (err) {
+          ztoolkit.log(
+            "fetchAndAttachTranscript: resync frame anns failed",
+            err,
+          );
+        }
+      }
+      return result;
+    };
+
+    const result = suspendId
+      ? await withReadersSuspended(suspendId, runWrite)
+      : await runWrite();
+
+    if (preservedFrames.length > 0) {
+      try {
+        const { sealFrameAnnotationCaches } = await import(
+          "./transcript-frame-annotations"
+        );
+        await new Promise((r) => setTimeout(r, 200));
+        await sealFrameAnnotationCaches(result.attachment, preservedFrames);
+      } catch {
+        // best-effort post-reopen seal
+      }
     }
 
     popup?.changeLine({

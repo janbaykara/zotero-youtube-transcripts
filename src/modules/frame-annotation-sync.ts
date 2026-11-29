@@ -3,16 +3,16 @@ import {
 } from "./transcript-frame-annotations";
 import { rebuildFramesPdfFromAnnotations } from "./transcript-frames";
 import {
-  findFramesPdfAttachment,
   isFramesPdfAttachment,
   parentItemForFrames,
 } from "./transcript-frames-pdf";
+import { isTranscriptPdfAttachment } from "./transcript-pdf";
 import { findTranscriptAttachment } from "./youtube-item";
 import { invalidateAttachmentFrames } from "./watch-frames-state";
 
 /**
- * When a frames-PDF image annotation is trashed/deleted (reader sidebar, etc.),
- * rebuild the companion PDF pages from remaining cache images.
+ * When a frame image annotation is trashed/deleted (reader sidebar, etc.),
+ * rebuild the PDF page content from remaining cache images.
  */
 let notifierID: string | null = null;
 
@@ -31,15 +31,18 @@ async function rebuildAfterPdfAnnotationTrash(
   const pdfID = parentAttachmentID(annotation);
   if (pdfID == null) return;
   const pdf = Zotero.Items.get(pdfID);
-  if (!isFramesPdfAttachment(pdf)) return;
+  if (!isTranscriptPdfAttachment(pdf) && !isFramesPdfAttachment(pdf)) return;
 
   try {
     await rebuildFramesPdfFromAnnotations(pdf);
     const parent = parentItemForFrames(pdf);
-    const html = parent ? findTranscriptAttachment(parent) : null;
-    if (html) invalidateAttachmentFrames(html.id);
+    const transcript = parent ? findTranscriptAttachment(parent) : null;
+    const watchId =
+      transcript?.id ??
+      (isTranscriptPdfAttachment(pdf) ? pdf.id : null);
+    if (watchId != null) invalidateAttachmentFrames(watchId);
     ztoolkit.log(
-      "frame-annotation-sync: rebuilt frames PDF after annotation trash",
+      "frame-annotation-sync: rebuilt PDF after annotation trash",
       annotation.key,
       pdf.id,
     );
@@ -88,10 +91,16 @@ export function unregisterFrameAnnotationSync(): void {
   notifierID = null;
 }
 
-/** Resolve frames PDF for a transcript HTML attachment (watch helpers). */
+/** Resolve frame-host PDF for a transcript attachment (watch helpers). */
 export function framesPdfForTranscript(
-  htmlAttachment: Zotero.Item,
+  transcriptAttachment: Zotero.Item,
 ): Zotero.Item | null {
-  const parent = parentItemForFrames(htmlAttachment);
-  return parent ? findFramesPdfAttachment(parent) : null;
+  if (isTranscriptPdfAttachment(transcriptAttachment)) {
+    return transcriptAttachment;
+  }
+  const parent = parentItemForFrames(transcriptAttachment);
+  if (!parent) return null;
+  const unified = findTranscriptAttachment(parent);
+  if (unified && isTranscriptPdfAttachment(unified)) return unified;
+  return null;
 }

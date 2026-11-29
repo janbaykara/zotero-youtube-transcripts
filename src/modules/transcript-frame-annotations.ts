@@ -1,18 +1,43 @@
 import type { TranscriptFrame } from "../transcript/embedded-data";
+import type { PdfRect } from "../transcript/format-pdf";
 import {
   dataUrlDimensions as dataUrlDimensionsFromBytes,
   decodeFrameDataUrl,
 } from "../transcript/frames-pdf";
 import { formatTimestamp } from "../transcript/timestamp";
 import {
-  ensureFramesPdfAttachment,
   findFramesPdfAttachment,
   isFramesPdfAttachment,
   parentItemForFrames,
 } from "./transcript-frames-pdf";
+import {
+  isTranscriptPdfAttachment,
+} from "./transcript-pdf";
+import { findTranscriptAttachment } from "./youtube-item";
 
-/** Standard Zotero Area annotations on the companion frames PDF. */
+/** Standard Zotero Area annotations on the transcript (or legacy frames) PDF. */
 export const FRAME_ANNOTATION_TYPE = "image" as const;
+
+/** PDF that hosts frame image annotations (unified transcript or legacy frames). */
+export function isFrameHostPdfAttachment(
+  item: Zotero.Item | null | undefined,
+): boolean {
+  return isTranscriptPdfAttachment(item) || isFramesPdfAttachment(item);
+}
+
+/** Resolve the PDF that should hold frame image annotations for an item. */
+export function findFrameHostPdf(
+  item: Zotero.Item,
+): Zotero.Item | null {
+  const parent = parentItemForFrames(item);
+  if (!parent) {
+    return isFrameHostPdfAttachment(item) ? item : null;
+  }
+  const transcript = findTranscriptAttachment(parent);
+  if (transcript && isTranscriptPdfAttachment(transcript)) return transcript;
+  if (isTranscriptPdfAttachment(item)) return item;
+  return findFramesPdfAttachment(parent);
+}
 
 export type FrameAnnotationMeta = {
   comment?: string;
@@ -75,11 +100,17 @@ export function offsetMsFromSortIndex(
   return match ? Math.max(0, parseInt(match[1], 10) || 0) : 0;
 }
 
-function imagePosition(pageIndex: number, width: number, height: number): object {
-  return {
-    pageIndex,
-    rects: [[0, 0, Math.max(1, width), Math.max(1, height)]],
-  };
+/** Frame pages are full-bleed — default rect is the entire page. */
+function imagePosition(
+  pageIndex: number,
+  width: number,
+  height: number,
+  rect?: PdfRect,
+): object {
+  const rects = rect
+    ? [rect]
+    : [[0, 0, Math.max(1, width), Math.max(1, height)]];
+  return { pageIndex, rects };
 }
 
 function readMeta(item: Zotero.Item): FrameAnnotationMeta {
@@ -123,7 +154,7 @@ export function isFrameAnnotation(item: Zotero.Item): boolean {
   return false;
 }
 
-/** Image annotation that belongs on the companion frames PDF. */
+/** Image annotation that belongs on the transcript or legacy frames PDF. */
 export function isPdfFrameImageAnnotation(item: Zotero.Item): boolean {
   if (!item?.isAnnotation?.()) return false;
   if ((item.annotationType as string) !== FRAME_ANNOTATION_TYPE) return false;
@@ -133,7 +164,7 @@ export function isPdfFrameImageAnnotation(item: Zotero.Item): boolean {
     null;
   if (typeof parentID !== "number" || parentID <= 0) return false;
   const parent = Zotero.Items.get(parentID);
-  return isFramesPdfAttachment(parent);
+  return isFrameHostPdfAttachment(parent);
 }
 
 async function dataUrlDimensions(
@@ -316,15 +347,85 @@ export async function purgeUnsupportedImageAnnotations(
   return purgeHtmlFrameAnnotations(attachment);
 }
 
+/**
+ * Write the captured frame PNG into Zotero's annotation image cache.
+ * The sidebar thumbnail reads THIS file — not a live crop of the PDF page.
+ * If missing/stale, Zotero (or the reader) may regenerate a page snapshot at
+ * `position.rects`, which is how transcript text ends up in the thumbnail
+ * while the yellow box correctly outlines the frame.
+ */
+export async function writeFrameAnnotationCache(
+  ann: Zotero.Item,
+  dataUrl: string,
+): Promise<boolean> {
+  try {
+    // Drop any reader-generated page crop before writing the real frame.
+    try {
+      await Zotero.Annotations.removeCacheImage?.({
+        libraryID: ann.libraryID,
+        key: ann.key,
+      });
+    } catch {
+      // ignore
+    }
+    const blob = await dataUrlToPngBlob(dataUrl);
+    await Zotero.Annotations.saveCacheImage(
+      { libraryID: ann.libraryID, key: ann.key },
+      blob,
+    );
+    return true;
+  } catch (err) {
+    ztoolkit.log("writeFrameAnnotationCache failed", ann.key, err);
+    return false;
+  }
+}
+
+/**
+ * Authoritative thumbnail pass: every frame ann gets its captured PNG cache.
+ * Call after the PDF is on disk and positions are final — and once more after
+ * a short delay to win over the reader regenerating page crops.
+ */
+export async function sealFrameAnnotationCaches(
+  pdfAttachment: Zotero.Item,
+  frames: TranscriptFrame[],
+): Promise<void> {
+  for (const frame of frames) {
+    const key = annotationKeyForFrame(frame.id);
+    let item: Zotero.Item | false | undefined;
+    try {
+      item = Zotero.Items.getByLibraryAndKey(pdfAttachment.libraryID, key);
+    } catch {
+      item = undefined;
+    }
+    if (!item || !item.isAnnotation?.()) continue;
+    if ((item.annotationType as string) !== FRAME_ANNOTATION_TYPE) continue;
+    if (!frame.dataUrl) continue;
+    const ok = await writeFrameAnnotationCache(item, frame.dataUrl);
+    if (!ok) {
+      ztoolkit.log("sealFrameAnnotationCaches: failed for", key);
+    }
+  }
+}
+
 export async function createFrameImageAnnotation(
   pdfAttachment: Zotero.Item,
   frame: TranscriptFrame,
   meta: FrameAnnotationMeta = {},
   pageIndex = 0,
+  imageRect?: PdfRect,
 ): Promise<Zotero.Item | null> {
   const key = annotationKeyForFrame(frame.id);
+  if (!imageRect) {
+    ztoolkit.log(
+      "createFrameImageAnnotation: refused without layout imageRect",
+      key,
+      pageIndex,
+    );
+    return null;
+  }
   try {
-    const { width, height } = await dataUrlDimensions(frame.dataUrl);
+    const width = Math.max(1, imageRect[2] - imageRect[0]);
+    const height = Math.max(1, imageRect[3] - imageRect[1]);
     const color =
       (meta.color ?? "").trim() ||
       Zotero.Annotations.DEFAULT_COLOR ||
@@ -337,20 +438,11 @@ export async function createFrameImageAnnotation(
       color,
       pageLabel: formatTimestamp(frame.offsetMs),
       sortIndex: sortIndexForOffset(frame.offsetMs, pageIndex),
-      position: imagePosition(pageIndex, width, height),
+      position: imagePosition(pageIndex, width, height, imageRect),
     } as any);
 
-    if (item) {
-      try {
-        const blob = await dataUrlToPngBlob(frame.dataUrl);
-        await Zotero.Annotations.saveCacheImage(
-          { libraryID: item.libraryID, key: item.key },
-          blob,
-        );
-      } catch (err) {
-        ztoolkit.log("createFrameImageAnnotation: saveCacheImage failed", err);
-      }
-    }
+    // Thumbnail cache is sealed later by sealFrameAnnotationCaches once the
+    // PDF rewrite has been confirmed on disk (avoids reader page-crop races).
     return item || null;
   } catch (err) {
     ztoolkit.log(
@@ -367,7 +459,12 @@ export async function createFrameImageAnnotation(
 export async function updateFrameImageAnnotation(
   pdfAttachment: Zotero.Item,
   frameId: string,
-  patch: FrameAnnotationMeta & { pageIndex?: number; offsetMs?: number; dataUrl?: string },
+  patch: FrameAnnotationMeta & {
+    pageIndex?: number;
+    offsetMs?: number;
+    dataUrl?: string;
+    imageRect?: PdfRect;
+  },
 ): Promise<void> {
   const key = annotationKeyForFrame(frameId);
   let item: Zotero.Item | false | undefined;
@@ -412,15 +509,16 @@ export async function updateFrameImageAnnotation(
       sortIndexForOffset(offsetMs, patch.pageIndex);
     dirty = true;
   }
-  if (patch.pageIndex !== undefined || patch.dataUrl) {
+  if (patch.pageIndex !== undefined || patch.dataUrl || patch.imageRect) {
     let width = 1;
     let height = 1;
     let pageIndex = patch.pageIndex ?? pageIndexForSort ?? 0;
-    if (patch.dataUrl) {
+    let imageRect = patch.imageRect;
+    if (patch.dataUrl && !imageRect) {
       const dims = await dataUrlDimensions(patch.dataUrl);
       width = dims.width;
       height = dims.height;
-    } else {
+    } else if (!imageRect) {
       try {
         const pos = JSON.parse(item.annotationPosition || "{}") as {
           pageIndex?: number;
@@ -433,30 +531,30 @@ export async function updateFrameImageAnnotation(
         if (rect && rect.length >= 4) {
           width = Math.max(1, rect[2] - rect[0]);
           height = Math.max(1, rect[3] - rect[1]);
+          imageRect = [rect[0], rect[1], rect[2], rect[3]];
         }
       } catch {
         // ignore
       }
     }
     if (patch.pageIndex !== undefined) pageIndex = patch.pageIndex;
+    if (imageRect) {
+      width = Math.max(1, imageRect[2] - imageRect[0]);
+      height = Math.max(1, imageRect[3] - imageRect[1]);
+    }
     item.annotationPosition = JSON.stringify(
-      imagePosition(pageIndex, width, height),
+      imagePosition(pageIndex, width, height, imageRect),
     );
     dirty = true;
   }
   if (dirty) {
     await item.saveTx({ skipSelect: true } as any);
   }
+  // Re-write the frame PNG whenever we have it. Position-only updates used to
+  // leave a stale page-crop thumbnail (transcript text) while the yellow box
+  // already outlined the correct imageRect.
   if (patch.dataUrl) {
-    try {
-      const blob = await dataUrlToPngBlob(patch.dataUrl);
-      await Zotero.Annotations.saveCacheImage(
-        { libraryID: item.libraryID, key: item.key },
-        blob,
-      );
-    } catch (err) {
-      ztoolkit.log("updateFrameImageAnnotation: saveCacheImage failed", err);
-    }
+    await writeFrameAnnotationCache(item, patch.dataUrl);
   }
 }
 
@@ -464,9 +562,9 @@ export async function readFrameAnnotationMeta(
   pdfOrHtmlAttachment: Zotero.Item,
 ): Promise<Map<string, FrameAnnotationMeta>> {
   const out = new Map<string, FrameAnnotationMeta>();
-  const target = isFramesPdfAttachment(pdfOrHtmlAttachment)
+  const target = isFrameHostPdfAttachment(pdfOrHtmlAttachment)
     ? pdfOrHtmlAttachment
-    : findFramesPdfAttachment(pdfOrHtmlAttachment);
+    : findFrameHostPdf(pdfOrHtmlAttachment);
   if (!target) return out;
   for (const ann of await loadAnnotations(target)) {
     if ((ann.annotationType as string) !== FRAME_ANNOTATION_TYPE) continue;
@@ -540,14 +638,21 @@ export async function migrateLegacyFrameCommentsToAnnotations(
   return migrateLegacyFrameFieldsToAnnotations(attachment, legacy);
 }
 
+export type FrameLayoutPlacement = {
+  pageIndex: number;
+  imageRect?: PdfRect;
+};
+
 /**
- * Rebuild image annotations on the PDF so pageIndex matches the ordered frames
- * list. Creates missing anns; updates pageIndex / cache for existing ones.
+ * Align image annotations with layout positions. Does NOT write thumbnail
+ * caches — call `sealFrameAnnotationCaches` after the PDF is confirmed on
+ * disk so the reader cannot race a page-crop into the sidebar preview.
  */
 export async function syncPdfFrameAnnotations(
   pdfAttachment: Zotero.Item,
   frames: TranscriptFrame[],
   metaById: Map<string, FrameAnnotationMeta> = new Map(),
+  placementById: Map<string, FrameLayoutPlacement> = new Map(),
 ): Promise<void> {
   const ordered = frames
     .slice()
@@ -577,62 +682,67 @@ export async function syncPdfFrameAnnotations(
     }
   }
 
-  for (let i = 0; i < ordered.length; i++) {
-    const frame = ordered[i];
+  for (const frame of ordered) {
     const key = annotationKeyForFrame(frame.id);
     const meta = metaById.get(key) || metaById.get(frame.id) || {};
+    const placement =
+      placementById.get(key) || placementById.get(frame.id) || null;
+    if (!placement?.imageRect) {
+      ztoolkit.log(
+        "syncPdfFrameAnnotations: missing layout placement for frame",
+        frame.id,
+        "skipping until layout has imageRect",
+      );
+      continue;
+    }
     if (byKey.has(key) && keep.has(key)) {
+      // Position only — cache sealed in a later pass.
       await updateFrameImageAnnotation(pdfAttachment, frame.id, {
         ...meta,
-        pageIndex: i,
+        pageIndex: placement.pageIndex,
         offsetMs: frame.offsetMs,
-        dataUrl: frame.dataUrl,
+        imageRect: placement.imageRect,
       });
     } else {
-      await createFrameImageAnnotation(pdfAttachment, frame, meta, i);
+      await createFrameImageAnnotation(
+        pdfAttachment,
+        frame,
+        meta,
+        placement.pageIndex,
+        placement.imageRect,
+      );
     }
   }
 }
 
 /**
- * Ensure frames exist as PDF image annotations. Migrates legacy HTML frames when
- * the PDF is empty. Does not modify the HTML attachment.
+ * Ensure frames exist as PDF image annotations on the unified transcript PDF
+ * (or legacy frames PDF). Migrates legacy HTML frames when the host is empty.
  */
 export async function ensureFrameImageAnnotations(
-  htmlAttachment: Zotero.Item,
+  transcriptAttachment: Zotero.Item,
   legacyFrames: TranscriptFrame[] | undefined,
 ): Promise<Zotero.Item | null> {
-  const parent = parentItemForFrames(htmlAttachment);
+  const parent = parentItemForFrames(transcriptAttachment);
   if (!parent) return null;
 
-  const preservedHtml = await purgeHtmlFrameAnnotations(htmlAttachment);
+  if (transcriptAttachment.attachmentContentType === "text/html") {
+    await purgeHtmlFrameAnnotations(transcriptAttachment);
+  }
 
-  let pdf = findFramesPdfAttachment(parent);
-  const existing = pdf ? await listPdfFrameAnnotations(pdf) : [];
+  const pdf = findFrameHostPdf(parent);
+  if (!pdf) return null;
+  const existing = await listPdfFrameAnnotations(pdf);
 
   if (existing.length > 0) {
-    // Refresh pageIndex alignment if needed; meta already on anns.
     return pdf;
   }
 
+  // Legacy HTML→PDF migration is handled by migrateDualStoreToUnifiedPdf.
   if (!legacyFrames?.length) {
     return pdf;
   }
 
-  const metaById = new Map<string, FrameAnnotationMeta>(preservedHtml);
-  for (const frame of legacyFrames) {
-    if (!metaById.has(frame.id)) metaById.set(frame.id, {});
-  }
-
-  pdf = await ensureFramesPdfAttachment(
-    parent,
-    legacyFrames
-      .slice()
-      .sort((a, b) => a.offsetMs - b.offsetMs || a.id.localeCompare(b.id))
-      .map((f) => f.dataUrl),
-  );
-  if (!pdf) return null;
-  await syncPdfFrameAnnotations(pdf, legacyFrames, metaById);
   return pdf;
 }
 
@@ -640,9 +750,9 @@ export async function deleteFrameImageAnnotation(
   pdfOrHtmlAttachment: Zotero.Item,
   frameId: string,
 ): Promise<void> {
-  const pdf = isFramesPdfAttachment(pdfOrHtmlAttachment)
+  const pdf = isFrameHostPdfAttachment(pdfOrHtmlAttachment)
     ? pdfOrHtmlAttachment
-    : findFramesPdfAttachment(pdfOrHtmlAttachment);
+    : findFrameHostPdf(pdfOrHtmlAttachment);
   if (!pdf) return;
 
   const key = annotationKeyForFrame(frameId);

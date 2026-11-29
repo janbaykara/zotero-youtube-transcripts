@@ -25,6 +25,7 @@ export type FluentMessageId =
   | 'startup-begin'
   | 'startup-finish'
   | 'transcript-html-open-watch'
+  | 'transcript-pdf-title'
   | 'watch-autoscroll'
   | 'watch-display'
   | 'watch-display-clear'

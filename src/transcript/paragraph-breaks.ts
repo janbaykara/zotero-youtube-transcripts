@@ -85,6 +85,25 @@ export function countSentences(raw: string): number {
 }
 
 /**
+ * YouTube auto-captions often mark music / speaker turns with ">>" cues
+ * (`>> [music]`, `>> Music`, `>> Yeah`). Treat those as paragraph breaks.
+ */
+export function looksLikeMusicOrSpeakerCue(raw: string): boolean {
+  const text = stripCueText(raw);
+  if (!text) return false;
+  // Leading >> (optionally with spaces) — music beds, applause, speaker turns.
+  if (/^>>/.test(text)) return true;
+  // Standalone bracketed non-speech markers anywhere in a short cue.
+  if (
+    text.length <= 40 &&
+    /\[(music|applause|laughter|cheering|singing|inaudible)\]/i.test(text)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Only clear section titles — YouTube cues are often short mid-sentence
  * fragments, so Title Case / "short = headline" heuristics are too greedy.
  */
@@ -166,12 +185,17 @@ export function computeParagraphStarts(blocks: ParagraphBlock[]): boolean[] {
     const gap = gaps[i - 1];
     const prevHeadline = looksLikeHeadline(prev.quote);
     const currHeadline = looksLikeHeadline(curr.quote);
+    const currMusicCue = looksLikeMusicOrSpeakerCue(curr.quote);
+    const prevMusicCue = looksLikeMusicOrSpeakerCue(prev.quote);
 
     const prevEndedSentence = endsWithSentence(prev.quote);
 
     let start = false;
     if (prevHeadline) start = true;
     else if (currHeadline) start = true;
+    // Music beds / >> speaker turns always open a new paragraph.
+    else if (currMusicCue) start = true;
+    else if (prevMusicCue) start = true;
     // Pauses only open a paragraph after a finished sentence — never split
     // a clause just because the speaker hesitated mid-thought.
     else if (gap >= largeGap && prevEndedSentence) start = true;

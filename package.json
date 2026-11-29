@@ -2,7 +2,7 @@
   "name": "zotero-youtube-transcripts",
   "type": "module",
   "version": "0.2.2",
-  "description": "Fetch YouTube transcripts into Zotero as annotatable HTML attachments.",
+  "description": "Fetch YouTube transcripts into Zotero as annotatable PDF attachments.",
   "config": {
     "addonName": "YouTube Transcripts",
     "addonID": "zotero-youtube-transcripts@lstrzepek",

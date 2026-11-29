@@ -656,7 +656,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
       if (!attachment) return;
       setFrameBusy(true);
       try {
-        // Annotation-only on the frames PDF.
+        // Annotation-only on the transcript PDF.
         await updateTranscriptFrame(attachment, id, { color });
         invalidateAttachmentFrames(attachmentID);
         setEditingFrame((prev) =>
@@ -680,7 +680,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
       const attachment = Zotero.Items.get(attachmentID);
       if (!attachment) return;
       try {
-        // Annotation-only on the frames PDF.
+        // Annotation-only on the transcript PDF.
         await updateTranscriptFrame(attachment, id, { comment });
         invalidateAttachmentFrames(attachmentID);
         const cleaned = comment.trim();

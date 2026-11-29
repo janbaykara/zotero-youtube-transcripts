@@ -43,27 +43,42 @@ export function itemHasYouTubeUrl(item: Zotero.Item): boolean {
   return getYouTubeUrlFromItem(item) !== null;
 }
 
+/**
+ * Prefer the unified PDF transcript; fall back to legacy HTML so migration can
+ * run. Never returns the companion "YouTube Frames" PDF (different title/tag).
+ */
 export function findTranscriptAttachment(
   item: Zotero.Item,
 ): Zotero.Item | null {
   const parent =
     item.isAttachment() || item.isNote() ? (item.parentItem ?? item) : item;
 
+  let htmlFallback: Zotero.Item | null = null;
+
   for (const id of parent.getAttachments()) {
     const attachment = Zotero.Items.get(id);
     if (!attachment?.isAttachment()) continue;
     const title = attachment.getField("title");
-    if (title === TRANSCRIPT_ATTACHMENT_TITLE) {
-      return attachment;
-    }
+    const tagged = attachment.getTags().some((t) => t.tag === TRANSCRIPT_TAG);
+    const isTranscriptTitle = title === TRANSCRIPT_ATTACHMENT_TITLE;
+
     if (
-      attachment.getTags().some((t) => t.tag === TRANSCRIPT_TAG) &&
-      attachment.attachmentContentType === "text/html"
+      attachment.attachmentContentType === "application/pdf" &&
+      (isTranscriptTitle || tagged) &&
+      title !== "YouTube Frames" &&
+      !attachment.getTags().some((t) => t.tag === "youtube-transcript-frames")
     ) {
       return attachment;
     }
+
+    if (
+      attachment.attachmentContentType === "text/html" &&
+      (isTranscriptTitle || tagged)
+    ) {
+      htmlFallback ??= attachment;
+    }
   }
-  return null;
+  return htmlFallback;
 }
 
 export function getRegularItem(item: Zotero.Item): Zotero.Item | null {

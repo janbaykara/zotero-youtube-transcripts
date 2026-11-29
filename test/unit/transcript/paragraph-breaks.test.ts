@@ -5,6 +5,7 @@ import {
   countSentences,
   endsWithSentence,
   looksLikeHeadline,
+  looksLikeMusicOrSpeakerCue,
   supportsParagraphMode,
 } from "../../../src/transcript/paragraph-breaks";
 
@@ -202,6 +203,45 @@ describe("paragraph-breaks", function () {
         true,
       );
       expect(starts[7]).to.equal(false);
+    });
+
+    it("breaks on >> Music / >> speaker cues", function () {
+      expect(looksLikeMusicOrSpeakerCue(">> [music]")).to.equal(true);
+      expect(looksLikeMusicOrSpeakerCue(">> Music")).to.equal(true);
+      expect(looksLikeMusicOrSpeakerCue(">> Yeah, I would definitely agree.")).to.equal(
+        true,
+      );
+      expect(looksLikeMusicOrSpeakerCue("[music]")).to.equal(true);
+      expect(looksLikeMusicOrSpeakerCue("ordinary caption words")).to.equal(
+        false,
+      );
+
+      const starts = computeParagraphStarts([
+        {
+          quote: "we need to ask the bigger questions.",
+          quoteTimeOffset: 0,
+          durationMs: 1000,
+        },
+        {
+          quote: "more of the same sentence continues",
+          quoteTimeOffset: 1200,
+          durationMs: 800,
+        },
+        {
+          quote: ">> [music]",
+          quoteTimeOffset: 3000,
+          durationMs: 2000,
+        },
+        {
+          quote: "Welcome back to the show.",
+          quoteTimeOffset: 5500,
+          durationMs: 900,
+        },
+      ]);
+      expect(starts[0]).to.equal(true);
+      expect(starts[1]).to.equal(false);
+      expect(starts[2]).to.equal(true);
+      expect(starts[3]).to.equal(true);
     });
   });
 });

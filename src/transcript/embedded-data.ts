@@ -3,8 +3,8 @@ import type { TranscriptLine, TranscriptResponse } from "./types";
 export const TRANSCRIPT_DATA_SCRIPT_ID = "yt-transcript-data";
 
 /**
- * Frame snapshot identity. Durable storage is the companion PDF + image
- * annotation cache — not the HTML transcript.
+ * Frame snapshot identity. Durable storage is the unified transcript PDF
+ * (page imagery) + image annotation cache — not embedded annotation fields.
  */
 export interface TranscriptFrame {
   id: string;
@@ -61,7 +61,7 @@ export function normalizeFrameForEmbed(
 export function serializeEmbeddedTranscriptData(
   data: EmbeddedTranscriptData,
 ): string {
-  // Captions-only — frames live on the companion PDF + image annotations.
+  // Captions-only — frame pixels live as PDF page content + image annotations.
   const payload: EmbeddedTranscriptData = {
     videoId: data.videoId,
     title: data.title,

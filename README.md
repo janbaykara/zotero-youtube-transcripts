@@ -1,6 +1,6 @@
 # YouTube Transcripts for Zotero
 
-- Fetch YouTube captions into Zotero as a self-contained HTML attachment you can open and annotate in Zotero’s reader.
+- Fetch YouTube captions into Zotero as a self-contained PDF attachment you can open and annotate in Zotero’s reader.
 - Open and play youtube videos in Zotero, with a play-along transcript that you can annotate.
 
 ### Install the plugin:
@@ -23,13 +23,13 @@
 
 - Right-click a YouTube item → **Get YouTube Transcript**
 - Optional auto-fetch when a YouTube item is added (off by default)
-- Stores `YouTube Transcript.html` as a child attachment with clickable timestamp links
-- Watch with transcript: play along, highlight captions, and capture video frames onto a companion PDF as standard Zotero image annotations
+- Stores `YouTube Transcript.pdf` as a child attachment (raw captions + frame images)
+- Watch with transcript: play along, highlight captions, and capture video frames as standard Zotero image annotations on the same PDF
 - Preferences for caption language, country code, and lines-per-timestamp
 
 ### Self-contained transcripts
 
-Captions stay useful **even if you uninstall this plugin**: the HTML attachment holds captions and timestamp links for Zotero’s built-in reader. Video frame snapshots live on a separate **YouTube Frames** PDF under the same item, as normal Zotero image annotations (sidebar thumbnails and comments), so they also remain after uninstall — they are not embedded in the HTML.
+Captions and frame snapshots stay useful **even if you uninstall this plugin**: one PDF holds the raw transcript text (letter pages) and each frame on its own full-bleed page; colors, comments, tags, and area highlights live as normal Zotero annotation items on that PDF (reader sidebar), so they remain after uninstall.
 
 ## Requirements
 
@@ -51,7 +51,7 @@ Scaffolded from [windingwind/zotero-plugin-template](https://github.com/windingw
 1. Install the built `.xpi` from `npm run build` (under `.scaffold/build`).
 2. Save a YouTube video with the Zotero Connector (or add an item with a YouTube URL).
 3. Right-click the item → **Get YouTube Transcript**.
-4. Open the HTML attachment and annotate as with a webpage snapshot.
+4. Open the PDF attachment and annotate as with any Zotero PDF.
 
 ### “IP/bot check” errors
 

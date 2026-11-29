@@ -54,4 +54,5 @@ watch-find-prev = 上一个匹配
 watch-find-next = 下一个匹配
 watch-find-close = 关闭
 transcript-html-open-watch = 打开观看标签页
+transcript-pdf-title = YouTube Transcript
 frames-pdf-title = YouTube Frames
