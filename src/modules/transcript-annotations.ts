@@ -228,7 +228,9 @@ function isHighlightItem(item: Zotero.Item): boolean {
 }
 
 /** True when pageLabel already looks like a video timestamp (MM:SS / HH:MM:SS). */
-export function isTimestampPageLabel(label: string | null | undefined): boolean {
+export function isTimestampPageLabel(
+  label: string | null | undefined,
+): boolean {
   return /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(label || "").trim());
 }
 
@@ -286,11 +288,7 @@ export async function ensureHighlightAnnotationPageLabels(
       await ann.saveTx({ skipSelect: true } as any);
       updated += 1;
     } catch (err) {
-      ztoolkit.log(
-        "ensureHighlightAnnotationPageLabels failed",
-        ann.key,
-        err,
-      );
+      ztoolkit.log("ensureHighlightAnnotationPageLabels failed", ann.key, err);
     }
   }
   return updated;

@@ -10,7 +10,9 @@ export function parentItemForFrames(item: Zotero.Item): Zotero.Item | null {
   return getRegularItem(item);
 }
 
-export function isFramesPdfAttachment(item: Zotero.Item | null | undefined): boolean {
+export function isFramesPdfAttachment(
+  item: Zotero.Item | null | undefined,
+): boolean {
   if (!item?.isAttachment?.()) return false;
   if (item.attachmentContentType !== "application/pdf") return false;
   const title = item.getField("title");
@@ -18,9 +20,7 @@ export function isFramesPdfAttachment(item: Zotero.Item | null | undefined): boo
   return item.getTags().some((t) => t.tag === FRAMES_PDF_TAG);
 }
 
-export function findFramesPdfAttachment(
-  item: Zotero.Item,
-): Zotero.Item | null {
+export function findFramesPdfAttachment(item: Zotero.Item): Zotero.Item | null {
   const parent = parentItemForFrames(item);
   if (!parent) return null;
 
@@ -84,8 +84,7 @@ export async function ensureFramesPdfAttachment(
     return null;
   }
 
-  const title =
-    getString("frames-pdf-title") || FRAMES_PDF_ATTACHMENT_TITLE;
+  const title = getString("frames-pdf-title") || FRAMES_PDF_ATTACHMENT_TITLE;
   const tmpFile = await writePdfBytesToTemp(pdfBytes);
   try {
     if (existing) {

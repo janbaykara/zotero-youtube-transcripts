@@ -586,13 +586,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
     } finally {
       setFrameBusy(false);
     }
-  }, [
-    attachmentID,
-    clearCreateSession,
-    currentTimeMs,
-    data,
-    frameBusy,
-  ]);
+  }, [attachmentID, clearCreateSession, currentTimeMs, data, frameBusy]);
 
   const onFrameCreate = useCallback(
     async (color: string, comment: string) => {
@@ -1130,10 +1124,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
             onCancel={clearFrameUi}
           />
         ) : null}
-        {popoverPos &&
-        editingHighlight &&
-        !editingFrame &&
-        !pendingFrame ? (
+        {popoverPos && editingHighlight && !editingFrame && !pendingFrame ? (
           <HighlightPopover
             mode="edit"
             left={popoverPos.left}

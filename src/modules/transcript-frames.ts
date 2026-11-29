@@ -1,4 +1,7 @@
-import type { EmbeddedTranscriptData, TranscriptFrame } from "../transcript/embedded-data";
+import type {
+  EmbeddedTranscriptData,
+  TranscriptFrame,
+} from "../transcript/embedded-data";
 import {
   extractFramesFromHtml,
   htmlHasTranscriptFrame,

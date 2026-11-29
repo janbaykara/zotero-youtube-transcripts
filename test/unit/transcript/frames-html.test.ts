@@ -1,8 +1,6 @@
 import { expect } from "chai";
 
-import {
-  parseEmbeddedTranscriptData,
-} from "../../../src/transcript/embedded-data";
+import { parseEmbeddedTranscriptData } from "../../../src/transcript/embedded-data";
 import { formatTranscriptHtml } from "../../../src/transcript/format-html";
 import {
   extractFramesFromHtml,

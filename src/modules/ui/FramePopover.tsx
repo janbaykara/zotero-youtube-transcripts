@@ -191,11 +191,7 @@ function CreateFramePopover({
       role="dialog"
       aria-label={getString("watch-frame")}
     >
-      <img
-        className="yt-watch-frame-popover-preview"
-        src={previewUrl}
-        alt=""
-      />
+      <img className="yt-watch-frame-popover-preview" src={previewUrl} alt="" />
       <ColorPicker
         colors={colors}
         listed={listed}

@@ -107,7 +107,9 @@ export async function ensureTranscriptLineAnchors(
       const next = stripAllTranscriptFramesFromHtml(file.html);
       if (next !== file.html) {
         await Zotero.File.putContentsAsync(file.path, next);
-        ztoolkit.log("ensureTranscriptLineAnchors: stripped legacy HTML frames");
+        ztoolkit.log(
+          "ensureTranscriptLineAnchors: stripped legacy HTML frames",
+        );
       }
     } catch (err) {
       ztoolkit.log(
@@ -276,9 +278,7 @@ export async function ensureTranscriptAttachment(item: Zotero.Item): Promise<{
 
   // Capture legacy frames (+ annotation fields) before stripping HTML.
   const fileBefore = await readTranscriptAttachmentHtml(attachment);
-  const legacyFrames = fileBefore
-    ? extractFramesFromHtml(fileBefore.html)
-    : [];
+  const legacyFrames = fileBefore ? extractFramesFromHtml(fileBefore.html) : [];
   const legacyFields = fileBefore
     ? extractLegacyFrameAnnotationFields(fileBefore.html)
     : new Map();
@@ -337,10 +337,7 @@ export async function ensureTranscriptAttachment(item: Zotero.Item): Promise<{
       }
     }
   } catch (err) {
-    ztoolkit.log(
-      "ensureTranscriptAttachment: HTML frame strip failed",
-      err,
-    );
+    ztoolkit.log("ensureTranscriptAttachment: HTML frame strip failed", err);
   }
 
   return { parent, attachment, data };

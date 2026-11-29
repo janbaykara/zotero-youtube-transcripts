@@ -19,9 +19,10 @@ export type FrameAnnotationMeta = {
   color?: string;
 };
 
-export type PdfFrameRecord = TranscriptFrame & FrameAnnotationMeta & {
-  pageIndex: number;
-};
+export type PdfFrameRecord = TranscriptFrame &
+  FrameAnnotationMeta & {
+    pageIndex: number;
+  };
 
 function annotationKeyForFrame(frameId: string): string {
   if (/^[A-Z0-9]{8}$/i.test(frameId)) return frameId;
@@ -45,10 +46,7 @@ function annotationKeyForFrame(frameId: string): string {
  * We encode video time as seconds in OOOOOO and leftover ms in TTTTT (full-bleed
  * snapshots don't need a real y-from-top).
  */
-export function sortIndexForOffset(
-  offsetMs: number,
-  pageIndex = 0,
-): string {
+export function sortIndexForOffset(offsetMs: number, pageIndex = 0): string {
   const ms = Math.max(0, Math.floor(offsetMs));
   const page = Math.max(0, Math.floor(pageIndex));
   const seconds = Math.min(999999, Math.floor(ms / 1000));
@@ -75,7 +73,11 @@ export function offsetMsFromSortIndex(
   return match ? Math.max(0, parseInt(match[1], 10) || 0) : 0;
 }
 
-function imagePosition(pageIndex: number, width: number, height: number): object {
+function imagePosition(
+  pageIndex: number,
+  width: number,
+  height: number,
+): object {
   return {
     pageIndex,
     rects: [[0, 0, Math.max(1, width), Math.max(1, height)]],
@@ -91,7 +93,9 @@ function readMeta(item: Zotero.Item): FrameAnnotationMeta {
   return meta;
 }
 
-async function loadAnnotations(attachment: Zotero.Item): Promise<Zotero.Item[]> {
+async function loadAnnotations(
+  attachment: Zotero.Item,
+): Promise<Zotero.Item[]> {
   try {
     await attachment.loadDataType?.("childItems");
   } catch {
@@ -184,7 +188,8 @@ async function dataUrlToPngBlob(dataUrl: string): Promise<Blob> {
   const img = (doc as Document).createElement("img");
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();
-    img.onerror = () => reject(new Error("Failed to load frame for PNG convert"));
+    img.onerror = () =>
+      reject(new Error("Failed to load frame for PNG convert"));
     img.src = dataUrl;
   });
   const canvas = (doc as Document).createElement("canvas");
@@ -250,18 +255,14 @@ export async function listPdfFrameAnnotations(
     const meta = readMeta(ann);
     out.push({
       id: ann.key,
-      offsetMs: offsetMsFromSortIndex(
-        String(ann.annotationSortIndex ?? ""),
-      ),
+      offsetMs: offsetMsFromSortIndex(String(ann.annotationSortIndex ?? "")),
       dataUrl,
       pageIndex,
       ...(meta.comment ? { comment: meta.comment } : {}),
       ...(meta.color ? { color: meta.color } : {}),
     });
   }
-  out.sort(
-    (a, b) => a.offsetMs - b.offsetMs || a.id.localeCompare(b.id),
-  );
+  out.sort((a, b) => a.offsetMs - b.offsetMs || a.id.localeCompare(b.id));
   return out;
 }
 
@@ -367,7 +368,11 @@ export async function createFrameImageAnnotation(
 export async function updateFrameImageAnnotation(
   pdfAttachment: Zotero.Item,
   frameId: string,
-  patch: FrameAnnotationMeta & { pageIndex?: number; offsetMs?: number; dataUrl?: string },
+  patch: FrameAnnotationMeta & {
+    pageIndex?: number;
+    offsetMs?: number;
+    dataUrl?: string;
+  },
 ): Promise<void> {
   const key = annotationKeyForFrame(frameId);
   let item: Zotero.Item | false | undefined;
@@ -426,7 +431,10 @@ export async function updateFrameImageAnnotation(
           pageIndex?: number;
           rects?: number[][];
         };
-        if (typeof pos.pageIndex === "number" && patch.pageIndex === undefined) {
+        if (
+          typeof pos.pageIndex === "number" &&
+          patch.pageIndex === undefined
+        ) {
           pageIndex = pos.pageIndex;
         }
         const rect = pos.rects?.[0];

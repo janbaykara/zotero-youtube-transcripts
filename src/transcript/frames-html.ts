@@ -77,7 +77,7 @@ export function insertTranscriptFrameInHtml(
     `(<td\\b[^>]*\\bid\\s*=\\s*["']${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'][^>]*>[\\s\\S]*?<\\/td>\\s*<\\/tr>)`,
     "i",
   );
-  let next = html;
+  let next: string;
   if (anchorRe.test(html)) {
     next = html.replace(anchorRe, `$1\n${row}`);
   } else if (/<\/tbody>/i.test(html)) {
@@ -124,14 +124,9 @@ export function removeTranscriptFrameFromHtml(
 }
 
 /** True when the HTML row or embedded JSON still references this frame id. */
-export function htmlHasTranscriptFrame(
-  html: string,
-  frameId: string,
-): boolean {
+export function htmlHasTranscriptFrame(html: string, frameId: string): boolean {
   const escaped = frameId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (
-    new RegExp(`data-frame-id\\s*=\\s*["']${escaped}["']`, "i").test(html)
-  ) {
+  if (new RegExp(`data-frame-id\\s*=\\s*["']${escaped}["']`, "i").test(html)) {
     return true;
   }
   const needle = frameId.toUpperCase();

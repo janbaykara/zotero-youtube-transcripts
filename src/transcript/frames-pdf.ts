@@ -85,7 +85,13 @@ export function readImageDimensions(
     if (marker === 0x01) continue; // TEM
     if (marker === 0x00) continue;
     // Markers with length
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    ) {
       const height = (bytes[i + 5] << 8) | bytes[i + 6];
       const width = (bytes[i + 7] << 8) | bytes[i + 8];
       if (width > 0 && height > 0) return { width, height };

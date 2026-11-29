@@ -1,6 +1,4 @@
-import {
-  isPdfFrameImageAnnotation,
-} from "./transcript-frame-annotations";
+import { isPdfFrameImageAnnotation } from "./transcript-frame-annotations";
 import { rebuildFramesPdfFromAnnotations } from "./transcript-frames";
 import {
   findFramesPdfAttachment,

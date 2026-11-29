@@ -649,9 +649,7 @@ export function TranscriptPane({
                                 : ""
                             }`}
                             data-frame-id={frame.id}
-                            title={
-                              frameComment || getString("watch-frame")
-                            }
+                            title={frameComment || getString("watch-frame")}
                             aria-label={
                               frameComment || getString("watch-frame")
                             }

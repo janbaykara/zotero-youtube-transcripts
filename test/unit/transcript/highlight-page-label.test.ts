@@ -1,8 +1,6 @@
 import { expect } from "chai";
 
-import {
-  isTimestampPageLabel,
-} from "../../../src/modules/transcript-annotations";
+import { isTimestampPageLabel } from "../../../src/modules/transcript-annotations";
 import { formatTimestamp } from "../../../src/transcript/timestamp";
 
 describe("highlight page labels", function () {
