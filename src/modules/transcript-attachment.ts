@@ -142,6 +142,10 @@ export async function ensureTranscriptLineAnchors(
 /**
  * CssSelector annotation positions only work in the snapshot reader, which
  * requires LINK_MODE_IMPORTED_URL (importFromFile creates IMPORTED_FILE).
+ *
+ * Only upgrade stored IMPORTED_FILE → IMPORTED_URL. Never touch LINKED_FILE
+ * (e.g. after Zotmoov) — changing linkMode breaks sync with
+ * "Cannot change attachment linkMode" (#4).
  */
 export async function ensureTranscriptSnapshotAttachment(
   attachment: Zotero.Item,
@@ -150,6 +154,12 @@ export async function ensureTranscriptSnapshotAttachment(
   try {
     if (attachment.isSnapshotAttachment?.()) return;
     if (attachment.attachmentContentType !== "text/html") return;
+    if (
+      attachment.attachmentLinkMode !==
+      Zotero.Attachments.LINK_MODE_IMPORTED_FILE
+    ) {
+      return;
+    }
 
     attachment.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_URL;
     const url = sourceUrl || attachment.getField("url") || "";
