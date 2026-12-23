@@ -60,7 +60,8 @@ import {
   setWatchTabAudioStatus,
   unbindWatchTabAudio,
 } from "../watch-tab-audio";
-import { watchTabId } from "../watch-tab";
+import { selectItemInLibrary, watchTabId } from "../watch-tab";
+import { libraryPaneFor } from "../../utils/window";
 import { subscribeWatchSeek, takePendingWatchSeek } from "../watch-seek";
 import { DisplaySettingsPopover } from "./DisplaySettingsPopover";
 import { FramePopover } from "./FramePopover";
@@ -235,7 +236,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
 
     const isThisTabSelected = () => {
       try {
-        const win = Zotero.getMainWindow();
+        const win = doc.defaultView as _ZoteroTypes.MainWindow | null;
         const selected = (
           win?.Zotero_Tabs as unknown as { selectedID?: string } | undefined
         )?.selectedID;
@@ -349,7 +350,8 @@ export function WatchPage({ itemID }: WatchPageProps) {
     const ms = externalSeekMs;
     setExternalSeekMs(null);
 
-    const win = Zotero.getMainWindow();
+    const win =
+      rootRef.current?.ownerDocument?.defaultView ?? Zotero.getMainWindow();
     let tries = 0;
     const attempt = () => {
       if (playerRef.current) {
@@ -370,7 +372,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
 
   const openInReader = useCallback(() => {
     if (attachmentID == null) return;
-    const pane = Zotero.getActiveZoteroPane();
+    const pane = libraryPaneFor(rootRef.current?.ownerDocument?.defaultView);
     void pane?.viewAttachment([attachmentID]);
   }, [attachmentID]);
 
@@ -905,7 +907,7 @@ export function WatchPage({ itemID }: WatchPageProps) {
   const iconFrame = chromeSkinUrl("16/universal/annotate-area.svg");
 
   const openItemPane = useCallback(() => {
-    const win = Zotero.getMainWindow();
+    const win = rootRef.current?.ownerDocument?.defaultView;
     const context = (
       win as unknown as {
         ZoteroContextPane?: {
@@ -915,19 +917,8 @@ export function WatchPage({ itemID }: WatchPageProps) {
       }
     )?.ZoteroContextPane;
     if (!context?.togglePane) return;
-    try {
-      const pane = Zotero.getActiveZoteroPane() as
-        | {
-            selectItem?: (
-              id: number,
-              options?: { noTabSwitch?: boolean },
-            ) => unknown;
-          }
-        | undefined;
-      void pane?.selectItem?.(itemID, { noTabSwitch: true });
-    } catch {
-      // Selection sync is best-effort; pane toggle still helps.
-    }
+    // Selection sync is best-effort; pane toggle still helps.
+    void selectItemInLibrary(itemID, win);
     if (context.collapsed) {
       context.togglePane();
     }

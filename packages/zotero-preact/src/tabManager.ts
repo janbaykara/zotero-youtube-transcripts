@@ -2,6 +2,11 @@ import { h, type ComponentChildren } from "preact";
 import { renderComponent } from "./react";
 import { getPreactDeps } from "./config";
 
+/** `win`'s tab bar; Zotero 11 can have several main windows. */
+function tabsFor(win?: _ZoteroTypes.MainWindow) {
+  return (win as any)?.Zotero_Tabs ?? getPreactDeps().getTabs();
+}
+
 /**
  * Configuration for a tab that can be created dynamically
  */
@@ -42,8 +47,8 @@ export class TabManager<TParams = any> {
   /**
    * Get a tab by ID
    */
-  static getTab(tabId: string) {
-    const tabs = getPreactDeps().getTabs();
+  static getTab(tabId: string, win?: _ZoteroTypes.MainWindow) {
+    const tabs = tabsFor(win);
     const tabResult = tabs._getTab(tabId);
 
     if (!tabResult.tab) {
@@ -64,13 +69,13 @@ export class TabManager<TParams = any> {
       id: tabId,
       zotero: tabResult.tab,
       index: tabResult.tabIndex,
-      rootElement: tabPanel.firstChild as HTMLElement,
+      rootElement: (tabPanel?.firstChild ?? null) as HTMLElement | null,
       params: tabResult.tab.data["params"],
     };
   }
 
-  private getTabOfType(tabId: string) {
-    const tab = TabManager.getTab(tabId);
+  private getTabOfType(tabId: string, win?: _ZoteroTypes.MainWindow) {
+    const tab = TabManager.getTab(tabId, win);
     if (!tab || tab.zotero.type !== this.config.type) {
       return null;
     }
@@ -79,7 +84,7 @@ export class TabManager<TParams = any> {
 
   static getAllTabs(win?: _ZoteroTypes.MainWindow) {
     win = win || getPreactDeps().getMainWindow();
-    const tabs = getPreactDeps().getTabs();
+    const tabs = tabsFor(win);
     const tabIds = Array.from(
       win.document.querySelectorAll(`#tab-bar-container .tabs-wrapper .tab`),
     ).map((tab: any) => tab.getAttribute("data-id"));
@@ -87,7 +92,7 @@ export class TabManager<TParams = any> {
       .getState()
       .map((_: unknown, index: number) => {
         const id = tabIds[index];
-        return TabManager.getTab(id);
+        return TabManager.getTab(id, win);
       })
       .filter(Boolean) as NonNullable<ReturnType<typeof this.getTab>>[];
     return allTabs;
@@ -99,14 +104,14 @@ export class TabManager<TParams = any> {
   private createTab(win?: _ZoteroTypes.MainWindow, params?: TParams) {
     win = win || getPreactDeps().getMainWindow();
     const tabId = this.config.getTabId(params);
-    const tabs = getPreactDeps().getTabs();
+    const tabs = tabsFor(win);
 
     // Check if tab already exists
     try {
       const existingTab = tabs._getTab(tabId);
       if (existingTab) {
         // Tab already exists, return existing data
-        const existingData = this.getTabOfType(tabId);
+        const existingData = this.getTabOfType(tabId, win);
         if (existingData) {
           return existingData;
         }
@@ -188,7 +193,7 @@ export class TabManager<TParams = any> {
     const tabId = this.config.getTabId(params);
 
     // First try to find existing tab
-    const existing = this.getTabOfType(tabId);
+    const existing = this.getTabOfType(tabId, win);
     if (existing) {
       return existing;
     }
@@ -235,7 +240,7 @@ export class TabManager<TParams = any> {
   ensureRendered(win?: _ZoteroTypes.MainWindow, params?: TParams): void {
     win = win || getPreactDeps().getMainWindow();
     const tabId = this.config.getTabId(params);
-    const tabData = this.getTabOfType(tabId);
+    const tabData = this.getTabOfType(tabId, win);
     if (!tabData?.rootElement) {
       return;
     }
@@ -251,7 +256,7 @@ export class TabManager<TParams = any> {
    */
   private renderTab(tabId: string, win?: _ZoteroTypes.MainWindow): void {
     win = win || getPreactDeps().getMainWindow();
-    const tabData = this.getTabOfType(tabId);
+    const tabData = this.getTabOfType(tabId, win);
     // getPreactDeps().log("TabManager.renderTab: tabData", tabData);
 
     if (!tabData || !tabData.rootElement) {

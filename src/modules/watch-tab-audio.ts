@@ -6,6 +6,8 @@
  * shows the button and switches play/pause icons.
  */
 
+import { findWindowWithTab } from "../utils/window";
+
 /** First segment of WATCH_TAB_TYPE ("yt-watch") after parseTabType split. */
 export const WATCH_TAB_AUDIO_TYPE = "yt";
 
@@ -15,7 +17,7 @@ type WatchTabAudioController = {
 
 const controllers = new Map<string, WatchTabAudioController>();
 
-function tabsApi(): {
+type TabsApi = {
   tabHooks?: {
     toggleAudio?: Record<string, (tab: { id: string }) => void>;
   };
@@ -23,26 +25,22 @@ function tabsApi(): {
     id: string,
     status: { active: boolean; paused: boolean },
   ) => void;
-} | null {
+};
+
+function tabsApi(win: Window | null | undefined): TabsApi | null {
   try {
     return (
-      (Zotero.getMainWindow()?.Zotero_Tabs as unknown as {
-        tabHooks?: {
-          toggleAudio?: Record<string, (tab: { id: string }) => void>;
-        };
-        setAudioStatus?: (
-          id: string,
-          status: { active: boolean; paused: boolean },
-        ) => void;
-      }) ?? null
+      ((win as _ZoteroTypes.MainWindow | null | undefined)
+        ?.Zotero_Tabs as unknown as TabsApi) ?? null
     );
   } catch {
     return null;
   }
 }
 
-export function registerWatchTabAudioHook(): void {
-  const tabs = tabsApi();
+/** Tab hooks live on each window's Zotero_Tabs. */
+export function registerWatchTabAudioHook(win: Window): void {
+  const tabs = tabsApi(win);
   if (!tabs) return;
   if (!tabs.tabHooks) {
     (tabs as { tabHooks: Record<string, unknown> }).tabHooks = {};
@@ -55,13 +53,16 @@ export function registerWatchTabAudioHook(): void {
   };
 }
 
-export function unregisterWatchTabAudioHook(): void {
-  const tabs = tabsApi();
+export function unregisterWatchTabAudioHook(win: Window): void {
+  const tabs = tabsApi(win);
   try {
     delete tabs?.tabHooks?.toggleAudio?.[WATCH_TAB_AUDIO_TYPE];
   } catch {
     // ignore
   }
+}
+
+export function clearWatchTabAudioControllers(): void {
   controllers.clear();
 }
 
@@ -82,7 +83,7 @@ export function setWatchTabAudioStatus(
   status: { active: boolean; paused: boolean },
 ): void {
   try {
-    tabsApi()?.setAudioStatus?.(tabId, status);
+    tabsApi(findWindowWithTab(tabId))?.setAudioStatus?.(tabId, status);
   } catch (err) {
     ztoolkit.log("setWatchTabAudioStatus failed", err);
   }

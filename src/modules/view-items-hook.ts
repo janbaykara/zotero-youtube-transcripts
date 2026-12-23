@@ -53,7 +53,7 @@ function install(win: _ZoteroTypes.MainWindow): void {
       if (list.length === 1 && shouldOpenWatchTab(list[0])) {
         const parent = getRegularItem(list[0]);
         if (parent) {
-          openWatchTab(parent.id);
+          openWatchTab(parent.id, { win });
           return;
         }
       }

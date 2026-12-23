@@ -2,7 +2,7 @@ import {
   registerFrameAnnotationSync,
   unregisterFrameAnnotationSync,
 } from "./modules/frame-annotation-sync";
-import { registerItemMenu } from "./modules/menu";
+import { registerItemMenu, unregisterItemMenu } from "./modules/menu";
 import { registerNotifier, registerPrefs } from "./modules/notifier";
 import {
   registerReaderWatchLinks,
@@ -22,6 +22,7 @@ import {
   unregisterWatchTabContextPane,
 } from "./modules/watch-tab";
 import {
+  clearWatchTabAudioControllers,
   registerWatchTabAudioHook,
   unregisterWatchTabAudioHook,
 } from "./modules/watch-tab-audio";
@@ -44,7 +45,6 @@ async function onStartup() {
   registerNotifier();
   registerFrameAnnotationSync();
   registerWatchProtocol();
-  registerWatchTabAudioHook();
   watchTabSelectionNotifierID = registerWatchTabSelectionSync();
   registerReaderWatchLinks();
 
@@ -86,7 +86,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 
   registerWatchTabContextPane(win);
   // Re-bind after window / hot-reload so tabHooks.toggleAudio.yt stays live.
-  registerWatchTabAudioHook();
+  registerWatchTabAudioHook(win);
   registerViewItemsHook(win);
   registerItemMenu();
 }
@@ -95,6 +95,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   try {
     unregisterViewItemsHook(win as _ZoteroTypes.MainWindow);
     unregisterWatchTabContextPane(win as _ZoteroTypes.MainWindow);
+    unregisterWatchTabAudioHook(win);
   } catch {
     // ignore
   }
@@ -104,7 +105,8 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 function onShutdown(): void {
   unregisterWatchProtocol();
   unregisterReaderWatchLinks();
-  unregisterWatchTabAudioHook();
+  unregisterItemMenu();
+  clearWatchTabAudioControllers();
   unregisterFrameAnnotationSync();
   if (watchTabSelectionNotifierID) {
     Zotero.Notifier.unregisterObserver(watchTabSelectionNotifierID);
@@ -114,6 +116,7 @@ function onShutdown(): void {
     try {
       unregisterViewItemsHook(win);
       unregisterWatchTabContextPane(win);
+      unregisterWatchTabAudioHook(win);
     } catch {
       // ignore
     }

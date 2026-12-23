@@ -2,6 +2,11 @@ import { h } from "preact";
 import { renderComponent, TabManager } from "@janbaykara/zotero-preact";
 
 import { getString } from "../utils/locale";
+import {
+  findWindowWithTab,
+  libraryPaneFor,
+  mostRecentMainWindow,
+} from "../utils/window";
 import { getCachedRegularItem } from "./transcript-attachment";
 import { requestWatchSeek } from "./watch-seek";
 import { WatchErrorBoundary } from "./ui/WatchErrorBoundary";
@@ -14,6 +19,8 @@ export type WatchTabParams = { itemID: number };
 export type OpenWatchTabOptions = {
   /** Seek to this transcript offset (ms) after the tab is shown. */
   seekMs?: number;
+  /** Window to open a new tab in (default: most recently focused). */
+  win?: _ZoteroTypes.MainWindow | null;
 };
 
 function watchTree(params: WatchTabParams) {
@@ -101,7 +108,7 @@ export function registerWatchTabSelectionSync(): string {
 
 async function syncLibrarySelectionForWatchTab(tabID: string): Promise<void> {
   try {
-    const win = Zotero.getMainWindow();
+    const win = findWindowWithTab(tabID);
     if (!win) return;
     const tab = (
       win.Zotero_Tabs as unknown as {
@@ -114,21 +121,22 @@ async function syncLibrarySelectionForWatchTab(tabID: string): Promise<void> {
       if (match) itemID = Number(match[1]);
     }
     if (itemID == null || !Number.isFinite(itemID)) return;
-    await selectItemInLibrary(itemID);
+    await selectItemInLibrary(itemID, win);
   } catch (err) {
     ztoolkit.log("syncLibrarySelectionForWatchTab failed", err);
   }
 }
 
-async function selectItemInLibrary(itemID: number): Promise<void> {
+export async function selectItemInLibrary(
+  itemID: number,
+  win?: Window | null,
+): Promise<void> {
   const item = Zotero.Items.get(itemID);
   if (!item) return;
   const parentID = item.isRegularItem()
     ? item.id
     : item.parentItemID || item.id;
-  const win = Zotero.getMainWindow();
-  const pane = (Zotero.getActiveZoteroPane?.() ||
-    (win as { ZoteroPane?: unknown } | null)?.ZoteroPane) as
+  const pane = libraryPaneFor(win) as
     | {
         selectItem: (
           id: number,
@@ -244,7 +252,11 @@ export function openWatchTab(
   itemID: number,
   options?: OpenWatchTabOptions,
 ): void {
-  const win = Zotero.getMainWindow();
+  // Watch tabs can't move between windows; reuse the one that has it.
+  const win =
+    findWindowWithTab(watchTabId(itemID)) ??
+    options?.win ??
+    mostRecentMainWindow();
   if (!win) return;
 
   registerWatchTabContextPane(win);
@@ -262,7 +274,8 @@ export function openWatchTab(
   // Context pane + "Show in Library" read tab.data.itemID.
   ensureWatchTabItemData(win, itemID);
   refreshWatchTabContextPane(win, itemID);
-  void selectItemInLibrary(itemID);
+  void selectItemInLibrary(itemID, win);
+  win.focus();
 
   const existing = findWatchRoot(win, itemID);
   if (existing && existing.childElementCount > 0) {

@@ -5,6 +5,7 @@
 export type FluentMessageId =
   | 'frames-pdf-title'
   | 'item-menuitem-get-transcript'
+  | 'item-menuitem-watch-transcript'
   | 'menuitem-get-transcript'
   | 'menuitem-watch-transcript'
   | 'pref-auto-fetch'
